@@ -9,6 +9,7 @@ from opal_c1.geometry import (
     HYPR_CURSOR_REPLY_MAX,
     hypr_cursor_position,
     position_from_cursor,
+    position_from_surface_offset,
     preview_correction_flips,
 )
 
@@ -53,6 +54,26 @@ def test_drag_math_uses_wayland_logical_pixels_without_dpi_multiplier():
     # On a 2x output this 75-pixel logical move renders as 150 physical pixels
     # for both cursor and panel.  The layer margin must remain 75, not 150.
     assert position_from_cursor((400, 300), (100, 100), (175, 25)) == (475, 225)
+
+
+def test_drag_without_a_compositor_cursor_follows_the_pointer():
+    # The pointer travels 240 px right in three events. Each offset is
+    # measured against the surface, which has already followed the earlier
+    # ones, so the panel must end 240 px along and not snap back to its origin.
+    panel = (1000, 400)
+    pointer_in_surface = 20.0  # where the grip was pressed
+    start = pointer_in_surface
+    for pointer_global in (1100.0, 1180.0, 1260.0):
+        offset = pointer_global - panel[0] - start
+        panel = position_from_surface_offset(panel, (offset, 0.0))
+    assert panel == (1240, 400)
+
+
+def test_surface_offset_drag_keeps_the_fraction_it_cannot_place():
+    # A sub-pixel offset is not lost: the margin stays put, so the same
+    # remainder is reported again and added to the next motion.
+    assert position_from_surface_offset((400, 300), (0.4, -0.4)) == (400, 300)
+    assert position_from_surface_offset((400, 300), (0.4 + 0.3, 0.0)) == (401, 300)
 
 
 def test_self_preview_orientation_is_independent_of_send_flips():
