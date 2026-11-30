@@ -140,7 +140,8 @@ are undone.
 ## The panel
 
 A layer-shell surface dropped from the Omarchy bar, themed from your
-Omarchy palette, preview on the left just like Composer. Value boxes
+Omarchy palette (or, on KDE Plasma, opened from the system tray and themed
+from your colour scheme), preview on the left just like Composer. Value boxes
 are typed entries that commit on Enter and never fight your typing;
 sliders honor a grace period so the camera's automatics cannot yank a
 control out of your hand. When the feed drops, you get a NO FEED card

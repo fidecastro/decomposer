@@ -60,6 +60,7 @@ from opal_c1.geometry import (  # noqa: E402
     backdrop_wanted,
     hypr_cursor_position,
     position_from_cursor,
+    position_from_surface_offset,
     preview_correction_flips,
 )
 from opal_c1.core.model import (  # noqa: E402
@@ -2843,7 +2844,7 @@ class App(Adw.Application):
     # panel loses focus as soon as the pointer rests on another window. So
     # while the panel is up, an invisible surface covers each output beneath
     # it and takes the outside click. Same-layer surfaces stack in the order
-    # they are mapped (measured on Hyprland 0.57), so the backdrops must be
+    # they are mapped (measured on Hyprland 0.57 and KWin 6.8), so the backdrops must be
     # mapped before the panel.
 
     def _raise_backdrops(self) -> None:
@@ -2957,19 +2958,25 @@ class App(Adw.Application):
                 self._drag_panel_origin, self._drag_cursor_origin, cursor
             )
         else:
-            # Non-Hyprland fallback. This is idempotent and safe, although a
-            # moving Wayland surface cannot perfectly reconstruct global input
-            # from GTK's widget-relative coordinates alone.
-            position = (
-                round(self._drag_panel_origin[0] + offset_x),
-                round(self._drag_panel_origin[1] + offset_y),
+            # Other compositors (KWin, Sway). GTK measures the drag against
+            # the surface, and the surface is what moves, so the offset is
+            # the distance still to cover from where the panel is now.
+            position = position_from_surface_offset(
+                (
+                    LayerShell.get_margin(self.window, LayerShell.Edge.LEFT),
+                    LayerShell.get_margin(self.window, LayerShell.Edge.TOP),
+                ),
+                (offset_x, offset_y),
             )
         self._set_panel_position(*position)
 
     def _on_drag_end(self, offset_x: float, offset_y: float) -> None:
         # Sample once more at release so the saved position includes motion
-        # since GTK's last drag-update.
-        self._on_drag_update(offset_x, offset_y)
+        # since GTK's last drag-update. Only the compositor's cursor can be
+        # sampled again: the offset GTK reports at release is the one the
+        # last drag-update already applied.
+        if self._drag_cursor_origin is not None:
+            self._on_drag_update(offset_x, offset_y)
         if self._panel_position is not None:
             x, y = self._panel_position
             _save_panel_pref("position", {"x": x, "y": y})
@@ -3003,6 +3010,14 @@ class App(Adw.Application):
         try:
             watch = Gio.File.new_for_path(str(omtheme.STATE_THEME.parent))
             monitor = watch.monitor_directory(Gio.FileMonitorFlags.NONE, None)
+            monitor.connect("changed", self._on_desktop_changed)
+            self._monitors.append(monitor)
+        except Exception:
+            pass
+        try:
+            # Plasma rewrites this file when the colour scheme changes.
+            watch = Gio.File.new_for_path(str(omtheme.kde_globals()))
+            monitor = watch.monitor_file(Gio.FileMonitorFlags.NONE, None)
             monitor.connect("changed", self._on_desktop_changed)
             self._monitors.append(monitor)
         except Exception:

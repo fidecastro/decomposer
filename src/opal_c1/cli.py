@@ -1060,17 +1060,23 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_install_service(_args: argparse.Namespace) -> int:
+def _cmd_install_service(args: argparse.Namespace) -> int:
     """Install a systemd user service, resolved to this executable."""
     exe = Path(sys.argv[0]).resolve()
     if not exe.is_file():
         exe = Path(sys.executable).resolve()
+    tray = args.tray
+    if tray is None:
+        # Omarchy's bar has its own widget; anywhere else (Plasma, a bar
+        # with a tray) the tray item is the button that opens the panel.
+        tray = not (Path.home() / ".config/omarchy").is_dir()
+    command = f"{exe} daemon --tray" if tray else f"{exe} daemon"
     unit = f"""[Unit]
 Description=decomposer camera daemon (Opal C1)
 After=graphical-session.target
 
 [Service]
-ExecStart={exe} daemon
+ExecStart={command}
 Restart=on-failure
 RestartSec=5
 
@@ -1082,6 +1088,7 @@ WantedBy=default.target
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(unit)
     print(f"  wrote {path}")
+    print(f"  ExecStart={command}")
     print("  enable with: systemctl --user enable --now decomposer")
     return 0
 
@@ -1452,6 +1459,11 @@ def build_parser() -> argparse.ArgumentParser:
     isv = sub.add_parser(
         "install-service",
         help="Install a systemd user service for the daemon",
+    )
+    isv.add_argument(
+        "--tray", action=argparse.BooleanOptionalAction, default=None,
+        help="Run the daemon with a tray item (default: yes, unless Omarchy "
+             "is installed, whose bar has its own widget)",
     )
     isv.set_defaults(func=_cmd_install_service)
 
