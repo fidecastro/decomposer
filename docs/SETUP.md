@@ -18,6 +18,16 @@ sudo pacman -S python-gobject gtk4 libadwaita gtk4-layer-shell
 pip install 'decomposer[gui]'
 ```
 
+A virtualenv sees the system PyGObject only if it was created with
+`python -m venv --system-site-packages .venv`.
+
+### KDE Plasma
+
+The panel is the same layer surface under KWin, takes its colours from the
+Plasma colour scheme, and is opened from the system tray: run the daemon
+with `--tray` (the service below does), or bind a shortcut to
+`decomposer toggle`. The Omarchy bar widget and menu entries do not apply.
+
 ## The virtual cameras (v4l2loopback)
 
 decomposer publishes the processed frame to two devices:
@@ -110,6 +120,10 @@ sudo systemd-tmpfiles --create
 decomposer install-service       # writes a user unit, no privileges needed
 systemctl --user enable --now decomposer
 ```
+
+Away from Omarchy the unit runs `daemon --tray`, so the system tray has a
+button for the panel. `install-service --no-tray` leaves it out, and
+`--tray` forces it.
 
 ## Studio's controls in Call mode (opal-controller)
 

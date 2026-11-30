@@ -1,9 +1,12 @@
-"""Read the active Omarchy theme so the GUI matches the rest of the desktop.
+"""Read the desktop's theme so the GUI matches the rest of the desktop.
 
 Omarchy keeps the selected theme's palette at
 ~/.local/state/omarchy/current/theme/colors.toml. Reading it at startup means
 decomposer inherits whatever theme is set rather than shipping its own colours
 and looking like a stranger on the desktop.
+
+Without Omarchy, KDE Plasma's colour scheme is read instead: Plasma copies the
+active scheme into the Colors groups of ~/.config/kdeglobals.
 """
 
 from __future__ import annotations
@@ -11,12 +14,15 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 STATE_THEME = Path.home() / ".local/state/omarchy/current/theme"
 NAME_FILE = Path.home() / ".local/state/omarchy/current/theme.name"
 
-# Used when Omarchy is not installed, or its palette cannot be read. Chosen to
-# be legible rather than to imitate any particular theme.
+KDE_GLOBALS_MAX = 256 * 1024
+
+# Used when neither desktop's palette can be read. Chosen to be legible rather
+# than to imitate any particular theme.
 FALLBACK = {
     "mode": "dark",
     "background": "#16181d",
@@ -72,6 +78,107 @@ class Theme:
         return str(self.colors.get("mode", "dark")).lower() != "light"
 
 
+def kde_globals() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")
+    return Path(base) / "kdeglobals"
+
+
+def kconfig_groups(text: str) -> dict:
+    """A KConfig file as {group: {key: value}}."""
+    groups: dict = {}
+    current = groups.setdefault("", {})
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = groups.setdefault(line[1:-1], {})
+            continue
+        key, found, value = line.partition("=")
+        if found:
+            current[key.strip()] = value.strip()
+    return groups
+
+
+def _kde_color(value) -> Optional[str]:
+    """A KConfig colour ("32,35,38", sometimes with alpha) as #rrggbb."""
+    try:
+        r, g, b = (int(part) for part in str(value).split(",")[:3])
+    except ValueError:
+        return None
+    if not all(0 <= channel <= 255 for channel in (r, g, b)):
+        return None
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def _mix(a: str, b: str, amount: float) -> str:
+    """`a` moved `amount` of the way to `b`, both #rrggbb."""
+    return "#" + "".join(
+        f"{round(int(a[i:i + 2], 16) * (1 - amount) + int(b[i:i + 2], 16) * amount):02x}"
+        for i in (1, 3, 5)
+    )
+
+
+def kde_palette(groups: dict) -> Optional[dict]:
+    """Our palette from a Plasma colour scheme, or None if it has no colours.
+
+    Plasma names colours by role, not by shade, so the shades the stylesheet
+    wants are taken from the nearest roles: the window for the panel, buttons
+    for the chips, the selection colour as the accent.
+    """
+    window = groups.get("Colors:Window") or {}
+    bg = _kde_color(window.get("BackgroundNormal"))
+    fg = _kde_color(window.get("ForegroundNormal"))
+    if bg is None or fg is None:
+        return None
+    button = groups.get("Colors:Button") or {}
+    selection = groups.get("Colors:Selection") or {}
+    accent = (
+        _kde_color(selection.get("BackgroundNormal"))
+        or _kde_color(window.get("DecorationFocus"))
+        or FALLBACK["accent"]
+    )
+    dim = _kde_color(window.get("ForegroundInactive")) or _mix(fg, bg, 0.35)
+    r, g, b = (int(bg[i:i + 2], 16) for i in (1, 3, 5))
+    light = 0.299 * r + 0.587 * g + 0.114 * b > 127.5
+    palette = {
+        "mode": "light" if light else "dark",
+        "background": bg,
+        "dark_background": bg,
+        "lighter_background": _kde_color(button.get("BackgroundNormal")) or _mix(bg, fg, 0.08),
+        "foreground": fg,
+        "dark_foreground": dim,
+        "bright_foreground": fg,
+        "accent": accent,
+        # Plasma's selection colour is the accent at full strength; ours is
+        # a quiet border and hover shade.
+        "selection": _mix(bg, accent, 0.3),
+        "muted": dim,
+    }
+    for key, role in (
+        ("red", "ForegroundNegative"),
+        ("green", "ForegroundPositive"),
+        ("yellow", "ForegroundNeutral"),
+    ):
+        color = _kde_color(window.get(role))
+        if color:
+            palette[key] = color
+    return palette
+
+
+def _kde_theme() -> Optional[tuple[str, dict]]:
+    path = kde_globals()
+    if not path.is_file() or path.stat().st_size > KDE_GLOBALS_MAX:
+        return None
+    groups = kconfig_groups(path.read_text(errors="replace"))
+    palette = kde_palette(groups)
+    if palette is None:
+        return None
+    # A scheme that came with the global theme is in effect without being
+    # named here.
+    return (groups.get("General") or {}).get("ColorScheme") or "Plasma", palette
+
+
 def load() -> Theme:
     name = "fallback"
     colors = dict(FALLBACK)
@@ -88,6 +195,11 @@ def load() -> Theme:
             colors.update({k: v for k, v in parsed.items() if isinstance(v, str)})
             if "mode" in parsed:
                 colors["mode"] = parsed["mode"]
+        else:
+            kde = _kde_theme()
+            if kde is not None:
+                name = kde[0]
+                colors.update(kde[1])
     except (OSError, ValueError, ImportError):
         pass
     return Theme(name=name, colors=colors)
