@@ -114,6 +114,45 @@ sudo install -m 0644 packaging/decomposer-usb.conf /etc/tmpfiles.d/
 sudo systemd-tmpfiles --create
 ```
 
+## USB autosuspend (if the camera takes the USB controller down)
+
+Install this if, some minutes after the camera is plugged in, everything on
+the same USB 3 controller goes offline at once: the camera, and with a dock
+its Ethernet and anything else at USB 3 speed. The kernel log names it:
+
+```
+journalctl -k | grep -E 'not responding|HC died'
+xhci_hcd 0000:00:0d.0: xHCI host controller not responding, assume dead
+xhci_hcd 0000:00:0d.0: HC died; cleaning up
+```
+
+The kernel suspends an idle USB device after two seconds. Seen on a
+Thunderbolt 4 laptop with the camera behind a dock: the controller died 22
+and 33 minutes after the camera attached, each time with the camera idle,
+suspended and decomposer not running. The NO_LPM quirk above does not
+prevent this (it was active for one of those deaths): it turns off the
+link's brief U1/U2 states, not the suspend. With the rule below the same
+setup ran about seven hours and through a suspend and resume without a
+fault.
+
+```
+sudo install -m 0644 packaging/61-opal-c1-no-autosuspend.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+```
+
+Then unplug the camera and plug it back in. The rule keeps the camera awake
+for as long as it is plugged in, so it draws its idle power the whole time.
+
+A controller that has died stays dead until it is restarted, and until then
+the camera can only show its bootloader and loops (see USB 2 recovery; here
+turning the plug over does not help). Restart it without a reboot by
+rebinding its driver, using the address from the log line:
+
+```
+echo 0000:00:0d.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/unbind
+echo 0000:00:0d.0 | sudo tee /sys/bus/pci/drivers/xhci_hcd/bind
+```
+
 ## Run the daemon as a service (optional)
 
 ```
@@ -194,6 +233,10 @@ the firmware needs USB 3 and does not fall back, so the camera loops.
 Each orientation uses different wires for USB 3, and one side can fail
 alone: this cured hours of looping with the camera's own cable. Then try
 the laptop end, another cable that carries USB 3 data, and a direct port.
+
+If other devices on the same port or dock went offline at the moment the
+looping began, the USB controller itself has died and no cable will help:
+see USB autosuspend above.
 
 If USB 3 cannot be had, an explicit USB 2 Studio connection may work:
 
