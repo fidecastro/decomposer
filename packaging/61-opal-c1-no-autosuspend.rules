@@ -1,0 +1,24 @@
+# Opal C1 — keep the kernel from suspending the camera while it is idle.
+#
+# Optional. Install it if plugging the camera in is followed, some minutes
+# later, by the whole USB 3 controller dying (kernel log: "xHCI host
+# controller not responding, assume dead", "HC died; cleaning up"), taking
+# everything else on that controller with it.
+#
+# The kernel suspends a USB device two seconds after its last use. Seen on a
+# Thunderbolt 4 laptop with the camera behind a dock: the controller died 22
+# and 33 minutes after the camera attached, each time with the camera idle,
+# suspended and nothing holding it open. With the camera kept awake the same
+# setup ran for hours and through a suspend and resume without a fault.
+#
+# This is not the NO_LPM quirk in decomposer-usb.conf. That one turns off the
+# link's U1/U2 states and was active when the controller died.
+#
+# The cost: the camera draws its idle power for as long as it is plugged in.
+#
+# Install:
+#   sudo install -m 0644 packaging/61-opal-c1-no-autosuspend.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+# then unplug the camera and plug it back in.
+
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="03e7", TEST=="power/control", ATTR{power/control}="on"
