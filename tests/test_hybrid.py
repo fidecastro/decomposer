@@ -113,20 +113,21 @@ def _install(tmp_path):
     }
 
 
-def test_hybrid_is_used_when_asked_for_and_installed(tmp_path):
+def test_hybrid_is_used_when_installed(tmp_path):
     cfg = hybrid_config(_install(tmp_path))
     assert cfg is not None
     assert cfg.socket == tmp_path / "run/decomposer/opal-controller.sock"
 
 
-def test_hybrid_is_opt_in(tmp_path):
-    # Installed is not enough: a hybrid session keeps the camera on, and
-    # that is the user's choice to make.
+def test_hybrid_needs_no_switch_but_has_one(tmp_path):
+    # Having the controller and the camera's own files is the choice: they
+    # only get there by the owner setting it up. One setting turns it off.
     env = _install(tmp_path)
     del env["DECOMPOSER_HYBRID"]
-    assert hybrid_config(env) is None
-    env["DECOMPOSER_HYBRID"] = "0"
-    assert hybrid_config(env) is None
+    assert hybrid_config(env) is not None
+    for off in ("0", "off", "no", "false"):
+        env["DECOMPOSER_HYBRID"] = off
+        assert hybrid_config(env) is None
 
 
 def test_the_engine_is_told_to_keep_a_hybrid_camera_on():
@@ -147,14 +148,14 @@ def test_no_hybrid_without_all_of_the_cameras_files(tmp_path, missing):
 def test_readiness_reports_each_step_of_the_setup(tmp_path):
     env = _install(tmp_path)
     ready = hybrid_readiness(env)
-    assert ready.installed and ready.asked_for and ready.missing == ()
+    assert ready.installed and not ready.switched_off and ready.missing == ()
 
     (tmp_path / "share/opal-controller/detection.blob").unlink()
     ready = hybrid_readiness(env)
     assert ready.binary and ready.missing == ("detection.blob",) and not ready.installed
 
-    del env["DECOMPOSER_HYBRID"]
-    assert not hybrid_readiness(env).asked_for
+    env["DECOMPOSER_HYBRID"] = "0"
+    assert hybrid_readiness(env).switched_off
 
     bare = {"HOME": str(tmp_path / "nobody"), "XDG_DATA_HOME": str(tmp_path / "empty"), "PATH": ""}
     ready = hybrid_readiness(bare)

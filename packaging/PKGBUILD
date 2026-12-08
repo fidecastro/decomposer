@@ -13,6 +13,9 @@ depends=(gtk4 libadwaita gtk4-layer-shell python-gobject python v4l2loopback-dkm
 optdepends=(
   'libpulse: default-mic warning in the panel'
   'pipewire: audio stack the mic integrates with'
+  'uv: decomposer setup-hybrid, to copy the firmware out of your camera'
+  'cmake: decomposer setup-hybrid, to build opal-controller'
+  'ninja: decomposer setup-hybrid, to build opal-controller'
 )
 makedepends=(cargo git python-build python-installer python-wheel python-setuptools)
 source=("$pkgname::git+$url")

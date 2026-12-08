@@ -23,12 +23,12 @@ explicit instead of hiding it:
   all. This is a hardware fact, not a setting.
 
 With [opal-controller](https://github.com/fidecastro/opal-controller)
-installed and `DECOMPOSER_HYBRID=1` set, Call mode gains **Studio's controls** while keeping the
+set up (`decomposer setup-hybrid`), Call mode gains **Studio's controls** while keeping the
 microphone: manual focus and white balance, tap-to-focus, effects and
 scenes. The camera's own firmware is booted into RAM, where it also serves a
 control channel. This is the only way to have the camera's whole feature set
-at once, and the setup we recommend for calls. It takes a one-time setup
-(the firmware has to be copied from your own camera), and the camera then
+at once, and the setup we recommend for calls. The setup is one command
+(it copies the firmware from your own camera, reading only), and the camera then
 stays on while Call mode runs; [SETUP.md](SETUP.md#recommended-call-mode-through-opal-controller)
 has the steps and the reasons.
 

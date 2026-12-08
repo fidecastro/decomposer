@@ -1033,10 +1033,10 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
     from opal_c1.adapters.controller_proc import data_dir, hybrid_readiness
     ready = hybrid_readiness()
     in_use = bool(live.get("hybrid"))
-    if in_use or (ready.installed and ready.asked_for):
+    if in_use or (ready.installed and not ready.switched_off):
         check(True, "opal-controller",
               "in use: Call mode runs the camera's firmware from RAM" if in_use
-              else "installed and switched on; Call mode will use it")
+              else "installed; Call mode will use it")
         label = _c1_microphone_label()
         if "Opal" in label:
             check(True, "microphone name", label)
@@ -1062,24 +1062,23 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
         optional("opal-controller", "not in use",
                  "recommended for calls: it gives Call mode manual focus, "
                  "white balance and effects with the microphone on, and keeps "
-                 "the camera on. Three steps, in docs/SETUP.md under "
-                 "'Recommended: Call mode through opal-controller':")
+                 "the camera on. `decomposer setup-hybrid` sets it up, step "
+                 "by step, and asks before each one")
         if ready.binary:
-            check(True, "  1. opalctl", ready.binary)
+            check(True, "  opalctl", ready.binary)
         else:
-            optional("  1. opalctl", "not found",
-                     "build it from github.com/fidecastro/opal-controller")
+            optional("  opalctl", "not found", "setup-hybrid builds it")
         if not ready.missing:
-            check(True, "  2. your camera's firmware files", str(data_dir()))
+            check(True, "  your camera's firmware files", str(data_dir()))
         else:
-            optional("  2. your camera's firmware files",
+            optional("  your camera's firmware files",
                      "missing " + ", ".join(ready.missing),
-                     f"copy them out of your own camera into {data_dir()}: "
-                     "the controller's docs/GETTING-THE-FIRMWARE.md")
-        optional("  3. switched on", "no",
-                 "set DECOMPOSER_HYBRID=1 for the daemon and restart it"
-                 + (" (it is set in this shell, but the running daemon does "
-                    "not have it)" if ready.asked_for else ""))
+                     "setup-hybrid copies them out of your own camera, "
+                     "reading only")
+        if ready.switched_off:
+            optional("  switched off", "DECOMPOSER_HYBRID=0 in this shell",
+                     "remove it from the daemon's environment to use the "
+                     "controller")
 
     quirks = Path("/sys/module/usbcore/parameters/quirks")
     quirk_ok = quirks.is_file() and "03e7:f63d" in quirks.read_text()
@@ -1139,6 +1138,179 @@ WantedBy=default.target
     print(f"  wrote {path}")
     print(f"  ExecStart={command}")
     print("  enable with: systemctl --user enable --now decomposer")
+    return 0
+
+
+def _confirm(question: str, yes: bool) -> bool:
+    if yes:
+        print(f"  {question} yes (--yes)")
+        return True
+    if not sys.stdin.isatty():
+        print(f"  {question}")
+        print("  not a terminal: run this in one, or pass --yes to agree to "
+              "every step", file=sys.stderr)
+        return False
+    return input(f"  {question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def _live_daemon() -> Optional[dict]:
+    """The running daemon's status, or None when none answers."""
+    live = _daemon_status()
+    return live if live.get("ok") else None
+
+
+def _service_managed() -> bool:
+    import shutil
+    import subprocess
+    if not shutil.which("systemctl"):
+        return False
+    return subprocess.run(["systemctl", "--user", "is-active", "--quiet", "decomposer"]).returncode == 0
+
+
+def _setup_copy_flash(facts, source: Path, yes: bool) -> bool:
+    """Take the camera from the daemon, copy its flash, give it back."""
+    import subprocess
+    import time
+
+    from opal_c1.adapters import hybrid_setup as setup
+    from opal_c1.adapters.controller_proc import data_dir
+    from opal_c1.core.hybrid_setup import FLASH_DUMP, fit_to_copy
+
+    print("  This copies the firmware out of your camera into a file of yours.")
+    print("  The camera is read, never written. Its bootloader is too old to")
+    print("  read its own flash, so a newer one is run from the camera's RAM")
+    print("  for the copy; unplugging the camera undoes that. While it runs,")
+    print("  the library advises upgrading the bootloader: nothing here does.")
+    print("  The file stays on this machine. Do not publish it: it is Opal's.")
+    running = _live_daemon() is not None
+    managed = running and _service_managed()
+    if running:
+        print("  decomposer is running and has the camera; it will be stopped "
+              "for about a minute" + (" and started again." if managed else "."))
+    if not _confirm("Copy the camera's flash now?", yes):
+        return False
+
+    if running:
+        if managed:
+            subprocess.run(["systemctl", "--user", "stop", "decomposer"])
+        elif _cmd_stop(argparse.Namespace()) != 0:
+            return False
+    try:
+        # The camera returns to its stored firmware by itself; give it up to
+        # a minute, then let it rest before the bootloader is called.
+        reason = "the camera did not appear"
+        for _ in range(60):
+            reason = fit_to_copy(*setup.camera_state(facts.opalctl))
+            if not reason or "Mbit/s" in reason:
+                break
+            time.sleep(1)
+        if reason:
+            print(f"  cannot copy: {reason}", file=sys.stderr)
+            return False
+        time.sleep(12)
+        dump = data_dir() / FLASH_DUMP
+        setup.copy_flash(source, dump)
+        print(f"  kept as {dump}: your only copy of the camera's firmware")
+        return True
+    finally:
+        if managed:
+            subprocess.run(["systemctl", "--user", "start", "decomposer"])
+        elif running:
+            print("  start decomposer again when this is done: decomposer daemon")
+
+
+def _cmd_setup_hybrid(args: argparse.Namespace) -> int:
+    """Walk the owner to Call mode through opal-controller, step by step."""
+    import subprocess
+
+    from opal_c1.adapters import hybrid_setup as setup
+    from opal_c1.core.hybrid_setup import next_step, plan
+
+    source = Path(args.source).expanduser().resolve() if args.source else None
+    if source and not setup.is_controller_source(source):
+        print(f"  {source} is not a checkout of opal-controller", file=sys.stderr)
+        return 2
+
+    def show(steps):
+        for step in steps:
+            mark = "\u2713" if step.done else "\u00b7"
+            print(f"  {mark} {step.title}")
+
+    print("Call mode through opal-controller: manual focus, white balance and")
+    print("effects with the microphone on. The camera then stays on, light")
+    print("included, for as long as Call mode runs.")
+    last = None
+    while True:
+        facts = setup.gather(source=source)
+        steps = plan(facts, args.ref)
+        step = next_step(steps)
+        print()
+        show(steps)
+        if step is None:
+            break
+        print()
+        print(f"Next: {step.title}")
+        if step.blocked:
+            print(f"  cannot go on: {step.blocked}", file=sys.stderr)
+            return 1
+        if args.check:
+            print(f"  would: {step.what}")
+            return 1
+        if step.key == last:
+            print("  that step ran but is still not done; stopping here",
+                  file=sys.stderr)
+            return 1
+        last = step.key
+        try:
+            if step.key == "controller":
+                print(f"  {step.what}.")
+                if not _confirm("Build it now?", args.yes):
+                    return 1
+                checkout = source or setup.source_dir()
+                if not setup.is_controller_source(checkout):
+                    setup.fetch(checkout, args.ref)
+                binary = setup.build(checkout, args.jobs)
+                print(f"  installed {setup.install(binary)}")
+            elif step.key == "firmware":
+                if facts.dump is None:
+                    checkout = Path(facts.source) if facts.source else setup.source_dir()
+                    if not setup.is_controller_source(checkout):
+                        setup.fetch(checkout, args.ref)
+                    if not _setup_copy_flash(facts, checkout, args.yes):
+                        return 1
+                    facts = setup.gather(source=source)
+                else:
+                    print(f"  {step.what}.")
+                setup.extract(facts.opalctl, Path(facts.dump))
+            elif step.key == "microphone":
+                print(f"  {step.what}.")
+                if not _confirm("Install them?", args.yes):
+                    return 1
+                for written in setup.install_rules(facts.rules_missing):
+                    print(f"  wrote {written}")
+                if args.restart_wireplumber and _confirm(
+                        "Restart WirePlumber to read them? Sound stops for a moment.", args.yes):
+                    subprocess.run(["systemctl", "--user", "restart", "wireplumber"])
+                else:
+                    print("  WirePlumber reads them at its next start "
+                          "(systemctl --user restart wireplumber)")
+        except setup.SetupFailed as e:
+            print(f"  {e}", file=sys.stderr)
+            return 1
+
+    print()
+    live = _live_daemon()
+    if live is None:
+        print("Done. Start decomposer (systemctl --user start decomposer, or "
+              "decomposer daemon): Call mode will run through the controller.")
+    elif live.get("hybrid"):
+        print("Done: Call mode is running through the controller.")
+    elif _service_managed() and _confirm(
+            "Everything is in place. Restart decomposer to use it?", args.yes):
+        subprocess.run(["systemctl", "--user", "restart", "decomposer"])
+        print("  after about 30 seconds `decomposer status` shows: hybrid    on")
+    else:
+        print("Everything is in place: restart decomposer to use it.")
     return 0
 
 
@@ -1521,6 +1693,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Install the app-menu launcher with a working absolute path",
     )
     idt.set_defaults(func=_cmd_install_desktop)
+
+    from opal_c1.core.hybrid_setup import CONTROLLER_REF
+
+    sh = sub.add_parser(
+        "setup-hybrid",
+        help="Set up Call mode through opal-controller: manual focus, white "
+             "balance and effects with the microphone on",
+        description="Builds opal-controller, copies the firmware out of your "
+                    "own camera (reading only), installs the microphone rules, "
+                    "and asks before each step. Steps already done are "
+                    "skipped, so it can be run again at any time.",
+    )
+    sh.add_argument("--check", action="store_true",
+                    help="Only say what is done and what would be next")
+    sh.add_argument("--yes", action="store_true",
+                    help="Agree to every step, including copying the camera's flash")
+    sh.add_argument("--source", metavar="DIR",
+                    help="Use this checkout of opal-controller instead of fetching one")
+    sh.add_argument("--ref", default=CONTROLLER_REF, metavar="TAG",
+                    help=f"The controller release to fetch (default {CONTROLLER_REF})")
+    sh.add_argument("--jobs", type=int, default=min(os.cpu_count() or 2, 10),
+                    help="Parallel build jobs (default: the processor count, at most 10)")
+    sh.add_argument("--restart-wireplumber", action=argparse.BooleanOptionalAction, default=True,
+                    help="Offer to restart WirePlumber after installing its rules")
+    sh.set_defaults(func=_cmd_setup_hybrid)
 
     ip = sub.add_parser(
         "install-plugin",
