@@ -208,6 +208,38 @@ install -Dm644 packaging/51-opal-c1-microphone.conf \
 systemctl --user restart wireplumber
 ```
 
+**Install this one too; it protects the boot.** The firmware in RAM drops off
+the USB bus if the computer is streaming the camera's microphone in the
+seconds before the video is opened. PipeWire's own brief look at a new
+microphone is survived, narrowly. A program that keeps the microphone open
+is not: a dictation tool that holds inputs ready, a recorder, a call already
+running. Each boot then dies about three seconds in, and decomposer ends up
+on the stored firmware. The rule below makes the RAM-booted camera's sound
+card start switched off, and decomposer switches it on five seconds after
+the video starts, when a held microphone is harmless:
+
+```
+install -Dm644 packaging/53-opal-c1-microphone-after-video.conf \
+  ~/.config/wireplumber/wireplumber.conf.d/53-opal-c1-microphone-after-video.conf
+systemctl --user restart wireplumber
+```
+
+Three things to know about it:
+
+- The microphone appears in applications about five seconds after the
+  picture, not with it. `decomposer status` says `mic off` until then.
+- It applies only to the firmware booted into RAM. On the stored firmware
+  the microphone behaves as before.
+- WirePlumber remembers a sound-card profile chosen by hand (in pavucontrol,
+  say) and restores it the moment the card appears, ahead of this rule. If
+  you ever choose one for the camera, the protection is gone until the
+  camera's line is removed from `~/.local/state/wireplumber/default-profile`.
+  `decomposer doctor` reports both a missing rule and a stored profile.
+
+Running `opalctl` yourself, without decomposer, leaves the microphone off
+with this rule installed. Switch it on in your sound settings (the card's
+profile), or run `pw-cli set-param <card id> Profile '{ index: 1, save: false }'`.
+
 If the controller cannot start, or its session keeps ending, decomposer says
 so in `decomposer status` and runs Call mode on the stored firmware.
 `decomposer status` shows `hybrid` when it is in use.

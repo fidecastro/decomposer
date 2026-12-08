@@ -631,7 +631,13 @@ def _print_status(st: dict) -> None:
     if mode_name in ("call", "studio"):
         from opal_c1.core.model import CAPABILITIES, Mode
         if CAPABILITIES[Mode(mode_name)].microphone:
-            print(f"  mic       live — select '{_c1_microphone_label()}' in your app")
+            source = _c1_microphone_source()
+            if source is None and st.get("hybrid"):
+                # Held back through the RAM boot; see adapters/microphone.py.
+                print("  mic       off — it is switched on a few seconds after "
+                      "the video starts; if it stays off, run decomposer doctor")
+            else:
+                print(f"  mic       live — select '{source or 'Opal C1'}' in your app")
         else:
             print("  mic       none — Studio firmware has no microphone")
         if st.get("hybrid"):
@@ -866,12 +872,14 @@ def _pipewire_camera_paths() -> "dict | None":
     return pipewire_cameras(objects)
 
 
-def _c1_microphone_label() -> str:
-    """What applications call the camera's microphone right now.
+def _c1_microphone_source() -> Optional[str]:
+    """What applications call the camera's microphone right now, or None
+    when PipeWire lists no microphone for the camera.
 
     Asked of PipeWire rather than assumed: run from RAM the camera's audio
     device carries a generic name unless packaging/51-opal-c1-microphone.conf
-    is installed.
+    is installed, and with packaging/53-opal-c1-microphone-after-video.conf
+    the microphone is not listed at all until the video is streaming.
     """
     import json as _json
     import subprocess as _subprocess
@@ -887,7 +895,11 @@ def _c1_microphone_label() -> str:
                 return source.get("description") or "Opal C1"
     except (OSError, ValueError, _subprocess.SubprocessError):
         pass
-    return "Opal C1"
+    return None
+
+
+def _c1_microphone_label() -> str:
+    return _c1_microphone_source() or "Opal C1"
 
 
 def _cmd_doctor(_args: argparse.Namespace) -> int:
@@ -1025,6 +1037,20 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
             optional("microphone name", f"applications list it as '{label}'",
                      "install packaging/51-opal-c1-microphone.conf; "
                      "see docs/SETUP.md")
+        from opal_c1.adapters import microphone
+        if not microphone.rule_installed():
+            optional("microphone during boot", "not held back",
+                     "a program that keeps the microphone open while the "
+                     "camera boots costs the boot: install "
+                     f"packaging/{microphone.RULE_FILE}; see docs/SETUP.md")
+        else:
+            stored = microphone.stored_profile()
+            check(stored is None, "microphone during boot",
+                  "held back until the video is streaming" if stored is None
+                  else f"not held back: WirePlumber has stored the profile '{stored}'",
+                  "remove the camera's line from "
+                  "~/.local/state/wireplumber/default-profile and restart "
+                  "WirePlumber; see docs/SETUP.md")
     else:
         optional("opal-controller", "not in use",
                  "optional: DECOMPOSER_HYBRID=1, with opalctl on PATH and "
