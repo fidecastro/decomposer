@@ -62,6 +62,32 @@ applications that take their cameras from PipeWire (Chrome and Zoom's web
 client on Omarchy) would not list them. `decomposer doctor` checks that
 PipeWire offers both. The rule needs `v4l2-ctl` (package `v4l-utils`).
 
+The rule is not the whole of it. PipeWire asks a camera for its formats the
+first time any program looks at it, and keeps that answer for as long as the
+node exists. An idle loopback reports itself as a camera but cannot list its
+formats: the driver allows that only while decomposer is streaming to it. A
+camera first looked at while idle (the C1 unplugged or still starting at
+login, a browser already open) is therefore listed with no formats, and
+browsers leave it out of their camera lists until WirePlumber creates the
+node again. The daemon checks for this each time it starts the camera, and
+restarts WirePlumber when it finds it, which interrupts audio for about a
+second; it does so only when the cameras are invisible to browsers anyway.
+Set `DECOMPOSER_PIPEWIRE_REPAIR=0` for the daemon to have it leave
+WirePlumber alone.
+
+PipeWire also lists the C1's own video node, as "Opal C1", and ranks it above
+the virtual cameras, so applications pick it by default and then wait forever
+for a camera that decomposer is holding. To stop PipeWire offering it:
+
+```
+install -Dm644 packaging/52-opal-c1-raw-camera.conf \
+  ~/.config/wireplumber/wireplumber.conf.d/52-opal-c1-raw-camera.conf
+systemctl --user restart wireplumber
+```
+
+With that file installed, applications that take their cameras from PipeWire
+can use the C1 only through decomposer; remove it to get the raw camera back.
+
 ```
 sudo install -m 0644 packaging/v4l2loopback.conf /etc/modprobe.d/
 sudo install -m 0644 packaging/v4l2loopback-load.conf /etc/modules-load.d/
@@ -82,12 +108,9 @@ sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback
 systemctl --user restart wireplumber
 ```
 
-The last line matters for browsers. PipeWire reads a camera's formats the
-moment the device appears, and after a reload that can be before the
-loopback has its format: the camera is then listed with no formats and
-Chrome leaves it out of its list. `decomposer doctor` reports this as
-"PipeWire knows the camera's format". After a normal boot the module loads
-before PipeWire starts and the restart is not needed.
+The last line makes PipeWire create the camera nodes afresh, for the reason
+given above. `decomposer doctor` reports a camera PipeWire lists without
+formats as "PipeWire knows the camera's format".
 
 Until then everything keeps working on `/dev/video10`; `decomposer doctor`
 lists the second node as absent rather than as a fault.
