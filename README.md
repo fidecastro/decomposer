@@ -48,34 +48,25 @@ Everything is listed in **[docs/FEATURES.md](docs/FEATURES.md)** — the
 two capture modes, the looks, background blur and bokeh, your own ONNX
 models over the feed, and the rest.
 
-### The camera at its best: Call mode with opal-controller
+Out of the box, the camera makes you choose:
 
-Out of the box, the camera makes you choose. Call mode has the microphone
-but leaves focus and white balance to the camera. Studio mode has every
-control and no microphone. That is how the firmware stored on the camera
-works, and decomposer alone cannot change it.
+| | Microphone | Manual focus, white balance, tap-to-focus, effects | Frame rates above 30, 12 MP |
+|---|---|---|---|
+| **Call mode** | yes | no | no |
+| **Call mode with opal-controller** | yes | **yes** | no |
+| **Studio mode** | no | yes | yes |
 
-[opal-controller](https://github.com/fidecastro/opal-controller) can. It
-starts the camera's own, unmodified firmware from RAM, where the firmware
-also answers commands. With it, Call mode keeps the microphone **and** gets
-manual focus and white balance, tap-to-focus, exposure regions and effects.
-The controller also focuses the lens itself and then holds it still, which
-on our test scene was sharper than the camera's own autofocus.
-
-**If you use the camera for calls, this is the setup we recommend.** What
-it asks of you:
-
-- One command, once: `decomposer setup-hybrid`. It builds the controller
-  and copies the firmware out of your own camera, asking before each step.
-  Nobody can hand you that firmware, and nothing is written to the camera
-  to get it. It takes a few minutes, most of them the build.
-- The camera stays on, light included, while Call mode runs.
-
-decomposer works without it.
-[docs/SETUP.md](docs/SETUP.md#recommended-call-mode-through-opal-controller)
-says what each step does, and `decomposer doctor` tells you where you are.
+Call mode and Studio mode are two firmwares, and the camera runs one at a
+time. That is how it was built, and decomposer alone cannot change it. The
+middle row is the way around it, and **if you use the camera for calls it
+is the setup we recommend.**
 
 ## Get it running
+
+There are two steps. The first gives you decomposer. The second adds
+opal-controller and takes a few minutes, once.
+
+### 1. decomposer
 
 ```
 git clone https://github.com/fidecastro/decomposer
@@ -89,6 +80,79 @@ python -m venv .venv && .venv/bin/pip install -e .
 command that touches your system lives in
 **[docs/SETUP.md](docs/SETUP.md)** — the app never runs a privileged
 command, and never asks you to from inside the code.
+
+### 2. opal-controller
+
+[opal-controller](https://github.com/fidecastro/opal-controller) is a
+separate small program that decomposer drives for you. It starts the
+camera's own, unmodified firmware from RAM instead of from the camera's
+storage. Started that way the same firmware also answers commands, so Call
+mode keeps the microphone and gains the controls. Nothing is written to
+the camera: unplug it and it is exactly as it was.
+
+One command sets it up:
+
+```
+decomposer setup-hybrid
+```
+
+It says what each step involves and asks before doing it. Steps already
+done are skipped, so you can stop and run it again, and
+`decomposer setup-hybrid --check` only reports.
+
+| Step | What happens | Takes |
+|---|---|---|
+| Build the controller | Fetches the controller release this version of decomposer was tested with, builds it and installs `opalctl` in `~/.local/bin`. | about 1.5 minutes, 190 MB of disk |
+| Microphone rules | Installs two WirePlumber rules: one names the microphone "Opal C1 Microphone", the other keeps it closed while the camera starts. | seconds |
+| Copy the firmware | Reads the firmware out of your own camera into `~/.local/share/opal-controller/`. Opal's firmware cannot be distributed, so nobody can hand it to you. decomposer's service is stopped for this and started again. | about a minute |
+
+What it needs, and it names whatever is missing:
+
+- The camera on a **USB 3 port**. The controller refuses to start it at
+  USB 2 speed.
+- git, CMake, Ninja, a C++17 compiler, Python 3 with `venv`, the
+  development files of libusb-1.0 and zlib, and
+  [uv](https://docs.astral.sh/uv/).
+- The udev rules from [docs/SETUP.md](docs/SETUP.md#udev-rules). It never
+  asks for root.
+
+About 30 seconds after decomposer starts again, `decomposer status` shows
+`hybrid    on`.
+
+### Using it
+
+There is nothing to switch on. From then on Call mode runs through the
+controller whenever the controller and the firmware files are there.
+
+- **In the panel**, the Call page has Focus and White balance rows, each
+  with an Auto button, and you can click the preview to focus there.
+- **On the command line**:
+
+  ```
+  decomposer set --focus 140           # 0-255; -1 hands focus back to the camera
+  decomposer set --wb 4200             # kelvin; -1 for automatic
+  decomposer set --af-region X,Y,W,H   # focus on part of the frame
+  decomposer set --effect mono
+  decomposer status                    # the "hybrid" line says what Call mode runs on
+  ```
+
+Three things to know:
+
+- **The camera stays on**, light included, for as long as Call mode runs.
+  decomposer does not pause it in this mode.
+- **Starting takes about half a minute.** The camera has to rest on its
+  stored firmware before the controller starts it, and decomposer waits
+  for that itself.
+- **It falls back by itself.** If the controller cannot start the camera,
+  or keeps losing it, Call mode returns to the camera's stored firmware
+  and `decomposer status` says so. You keep video and the microphone, and
+  lose the extra controls until the next start.
+
+To go back to the stored firmware without removing anything, set
+`DECOMPOSER_HYBRID=0` for the daemon.
+[docs/SETUP.md](docs/SETUP.md#recommended-call-mode-through-opal-controller)
+has every step in full, the reasons behind them, and how to do the same by
+hand. `decomposer doctor` tells you where you are at any point.
 
 ## The bar widget
 
