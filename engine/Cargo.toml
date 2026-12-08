@@ -10,7 +10,7 @@ bytemuck = "1.25.2"
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
 nix = { version = "0.30", features = ["ioctl"] }
-ort = { version = "2.0.0-rc.13", features = ["cuda"] }
+ort = { version = "2.0.0-rc.14", features = ["cuda"] }
 png = "0.18.1"
 pollster = "1.0.1"
 v4l = "0.14"
