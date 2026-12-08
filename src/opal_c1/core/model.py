@@ -112,6 +112,35 @@ CALL_SENSOR_SIZE = (3840, 2160)
 HYBRID_HEALTHY_SECONDS = 30.0
 
 
+# What a closed stream leaves in the firmware's video sender can stop the
+# next stream from starting: after a 4K stream it always does. The daemon
+# therefore tells opal-controller before it stops the engine ("drain": the
+# camera stops feeding the sender), waits this long for the sender to run
+# empty, and tells it again once the next engine has the stream open
+# ("resume"). Measured with half a second: 32 streams closed this way, 12 of
+# them 4K, and all 30 stream starts that followed were clean. 0.3 s and
+# 1.5 s were clean too, 5 starts of 5.
+HYBRID_DRAIN_SECONDS = 0.5
+# How long a started engine is given to report its stream open before
+# opal-controller is told anyway. The engine reports within its first read,
+# a tenth of a second; only an engine older than the report never does.
+HYBRID_STREAM_OPEN_WAIT = 4.0
+
+
+# The camera's stored firmware resets about two seconds into the first video
+# stream after it booted if its microphone has been streaming since the boot
+# (a dictation tool that keeps inputs ready does that): 7 times in 7. Closed
+# for that first start it was clean 12 times in 12, and afterwards a
+# streaming microphone did no harm: switched on six seconds into the stream
+# 3 times, and through 13 later stream starts. So the daemon
+# closes the microphone for the first start after each boot of the camera,
+# and switches it back on this long after the engine started.
+FLASH_MICROPHONE_SECONDS = 6.0
+# How often, and how many times, switching it back on is tried.
+FLASH_MICROPHONE_RETRY_SECONDS = 1.5
+FLASH_MICROPHONE_RETRIES = 8
+
+
 # Run from RAM, the camera's firmware drops off the bus if its microphone is
 # streaming in the seconds before the video is opened; with the video open a
 # held microphone is harmless (opened 0.9 s and 2.9 s after the video, and
@@ -162,7 +191,8 @@ def hybrid_plan(strikes: int, after_4k: bool = False) -> str:
     new one. "flash": stop trying and use the camera's stored firmware,
     which gives up the extra controls but is what the camera ships with.
 
-    `after_4k`: the session has streamed 4K. The firmware in RAM then drops
+    `after_4k`: a 4K stream of this session was closed without the camera
+    being told first (HYBRID_DRAIN_SECONDS). The firmware in RAM then drops
     off the bus about a second into its next stream, whatever the size
     (measured 6 times in 6; opal-controller's known limits). A reboot that
     is chosen costs half a minute; one that is suffered costs that, a strike
