@@ -210,21 +210,21 @@ again; `decomposer setup-hybrid --check` only reports.
    about 190 MB of disk. It needs git, CMake, Ninja, a C++17 compiler, Python 3
    with `venv`, and the development files of libusb-1.0 and zlib; it names
    whatever is missing and stops. It never asks for root.
-2. **Copies the firmware out of your camera.** Opal's firmware cannot be
+2. **Installs the two microphone rules** described below into
+   `~/.config/wireplumber/wireplumber.conf.d/`, and offers to restart
+   WirePlumber so that they take effect.
+3. **Copies the firmware out of your camera.** Opal's firmware cannot be
    distributed, so the only copy you may use is the one in the camera you
    own. The copy reads the camera's flash and writes nothing to it. For
    about a minute the camera is taken from decomposer, whose service is
-   stopped and started again. The result is one file,
+   stopped, and started again once the files are there. The result is one file,
    `~/.local/share/opal-controller/opal-c1-flash.bin`, and three taken out
    of it beside it: `firmware.mvcmd`, `camTuning.bin` and `detection.blob`.
    Keep the first; publish none of them. This step needs
    [uv](https://docs.astral.sh/uv/) and the udev rules above.
-3. **Installs the two microphone rules** described below into
-   `~/.config/wireplumber/wireplumber.conf.d/`, and offers to restart
-   WirePlumber so that they take effect.
-4. **Restarts decomposer.** After about 30 seconds `decomposer status`
-   shows `hybrid    on`, and the Call page of the panel has Focus and White
-   balance rows.
+4. **Done.** About 30 seconds after decomposer has started again,
+   `decomposer status` shows `hybrid    on`, and the Call page of the panel
+   has Focus and White balance rows.
 
 From then on Call mode runs through the controller whenever `opalctl` and
 the three files are there. There is no switch to set: having copied the

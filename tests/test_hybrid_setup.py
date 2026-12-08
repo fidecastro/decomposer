@@ -36,8 +36,10 @@ def test_nothing_left_when_everything_is_in_place():
 def test_a_bare_machine_starts_with_the_controller():
     bare = SetupFacts(files_missing=HYBRID_FILES, rules_missing=MICROPHONE_RULES)
     steps = plan(bare)
-    assert _keys(steps) == [("controller", False), ("firmware", False),
-                            ("microphone", False), ("on", True)]
+    # The rules go in before the camera's step: decomposer is started again
+    # at the end of that one, and WirePlumber must not restart during a boot.
+    assert _keys(steps) == [("controller", False), ("microphone", False),
+                            ("firmware", False), ("on", True)]
     first = next_step(steps)
     assert first.key == "controller" and not first.blocked
     assert CONTROLLER_REF in first.what

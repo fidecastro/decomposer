@@ -1167,8 +1167,11 @@ def _service_managed() -> bool:
     return subprocess.run(["systemctl", "--user", "is-active", "--quiet", "decomposer"]).returncode == 0
 
 
-def _setup_copy_flash(facts, source: Path, yes: bool) -> bool:
-    """Take the camera from the daemon, copy its flash, give it back."""
+def _setup_copy_flash(facts, source: Path, yes: bool) -> Optional[str]:
+    """Take the camera from the daemon, copy its flash and take the files
+    out of the copy, then give the camera back. Returns None if it did not
+    happen, else whether decomposer was 'started' again, is 'stopped' and
+    for the user to start, or was 'absent' all along."""
     import subprocess
     import time
 
@@ -1188,13 +1191,13 @@ def _setup_copy_flash(facts, source: Path, yes: bool) -> bool:
         print("  decomposer is running and has the camera; it will be stopped "
               "for about a minute" + (" and started again." if managed else "."))
     if not _confirm("Copy the camera's flash now?", yes):
-        return False
+        return None
 
     if running:
         if managed:
             subprocess.run(["systemctl", "--user", "stop", "decomposer"])
         elif _cmd_stop(argparse.Namespace()) != 0:
-            return False
+            return None
     try:
         # The camera returns to its stored firmware by itself; give it up to
         # a minute, then let it rest before the bootloader is called.
@@ -1206,17 +1209,18 @@ def _setup_copy_flash(facts, source: Path, yes: bool) -> bool:
             time.sleep(1)
         if reason:
             print(f"  cannot copy: {reason}", file=sys.stderr)
-            return False
+            return None
         time.sleep(12)
         dump = data_dir() / FLASH_DUMP
         setup.copy_flash(source, dump)
         print(f"  kept as {dump}: your only copy of the camera's firmware")
-        return True
+        # The files are taken out before decomposer comes back, so that it
+        # starts with them and needs no second restart.
+        setup.extract(facts.opalctl, dump)
+        return "started" if managed else "stopped" if running else "absent"
     finally:
         if managed:
             subprocess.run(["systemctl", "--user", "start", "decomposer"])
-        elif running:
-            print("  start decomposer again when this is done: decomposer daemon")
 
 
 def _cmd_setup_hybrid(args: argparse.Namespace) -> int:
@@ -1240,6 +1244,7 @@ def _cmd_setup_hybrid(args: argparse.Namespace) -> int:
     print("effects with the microphone on. The camera then stays on, light")
     print("included, for as long as Call mode runs.")
     last = None
+    daemon_after_copy = None
     while True:
         facts = setup.gather(source=source)
         steps = plan(facts, args.ref)
@@ -1276,12 +1281,12 @@ def _cmd_setup_hybrid(args: argparse.Namespace) -> int:
                     checkout = Path(facts.source) if facts.source else setup.source_dir()
                     if not setup.is_controller_source(checkout):
                         setup.fetch(checkout, args.ref)
-                    if not _setup_copy_flash(facts, checkout, args.yes):
+                    daemon_after_copy = _setup_copy_flash(facts, checkout, args.yes)
+                    if daemon_after_copy is None:
                         return 1
-                    facts = setup.gather(source=source)
                 else:
                     print(f"  {step.what}.")
-                setup.extract(facts.opalctl, Path(facts.dump))
+                    setup.extract(facts.opalctl, Path(facts.dump))
             elif step.key == "microphone":
                 print(f"  {step.what}.")
                 if not _confirm("Install them?", args.yes):
@@ -1299,6 +1304,10 @@ def _cmd_setup_hybrid(args: argparse.Namespace) -> int:
             return 1
 
     print()
+    if daemon_after_copy == "started":
+        print("Done. decomposer was started again: after about 30 seconds "
+              "`decomposer status` shows  hybrid    on")
+        return 0
     live = _live_daemon()
     if live is None:
         print("Done. Start decomposer (systemctl --user start decomposer, or "
