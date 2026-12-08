@@ -228,6 +228,8 @@ Three things to know about it:
 
 - The microphone appears in applications about five seconds after the
   picture, not with it. `decomposer status` says `mic off` until then.
+- Restarting WirePlumber during a session switches the microphone off
+  again; decomposer switches it back on within about ten seconds.
 - It applies only to the firmware booted into RAM. On the stored firmware
   the microphone behaves as before.
 - WirePlumber remembers a sound-card profile chosen by hand (in pavucontrol,

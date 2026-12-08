@@ -118,6 +118,11 @@ HYBRID_HEALTHY_SECONDS = 30.0
 # held for 12 s, without a fault). The camera's sound card is therefore kept
 # off through the boot and switched on this long after the feed starts.
 HYBRID_MICROPHONE_SECONDS = 5.0
+# Afterwards the card is looked at this often, in case WirePlumber was
+# restarted and switched it off again, and this many failed attempts in a
+# row are worth a line in the log.
+HYBRID_MICROPHONE_CHECK_SECONDS = 10.0
+HYBRID_MICROPHONE_FAILURES = 8
 
 
 def hybrid_microphone_due(feed_seconds: float) -> bool:
