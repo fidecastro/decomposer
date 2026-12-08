@@ -314,6 +314,9 @@ class Daemon:
         # When the controller's session ended by itself (monotonic times).
         self._hybrid_losses: list = []
         self._hybrid_lost_since = None
+        # The controller session whose microphone is being looked after;
+        # see adapters/microphone.py.
+        self._microphone_watch_for = None
         self._sticky: dict = {}
         # Segmentation choices are engine-startup facts, not live state.
         self.seg_model = seg_model
@@ -697,6 +700,8 @@ class Daemon:
             self.state.running = True
             self.state.frames = 0
         self._replay_sticky(backend)
+        if controller is not None:
+            self._microphone_after_video(controller)
 
     # -- hybrid: Call mode through opal-controller ------------------------
 
@@ -754,6 +759,59 @@ class Daemon:
                 return None
         self._hybrid = controller
         return controller
+
+    def _microphone_after_video(self, controller) -> None:
+        """Switch the camera's microphone on once this hybrid feed has been
+        streaming for a few seconds, and keep it on for the session.
+
+        The firmware in RAM dies if its microphone is streaming before the
+        video is opened, so packaging/53-opal-c1-microphone-after-video.conf
+        keeps the sound card off through the boot. Without that file the card
+        is on already and this finds nothing to do.
+
+        The card is looked at again every few seconds: a WirePlumber that is
+        restarted mid-session applies the rule afresh and switches it off.
+        """
+        if self._microphone_watch_for is controller:
+            return
+        self._microphone_watch_for = controller
+
+        def watch() -> None:
+            from opal_c1.adapters import microphone
+
+            # Seconds of unbroken streaming, counted afresh if the engine is
+            # restarted (a resolution change does that without a reboot).
+            feed, since = None, time.monotonic()
+            failures = 0
+            while True:
+                if self._hybrid is not controller or not controller.alive():
+                    return  # the session ended; the next one starts its own
+                engine = self._engine
+                alive = engine is not None and engine.alive()
+                mark = engine.started_at if alive else None
+                if mark != feed or not alive:
+                    feed, since = mark, time.monotonic()
+                    time.sleep(0.25)
+                    continue
+                if not model.hybrid_microphone_due(time.monotonic() - since):
+                    time.sleep(0.25)
+                    continue
+                result = microphone.switch_on()
+                if result == microphone.SWITCHED_ON:
+                    print("camera microphone switched on, now that the video is streaming")
+                if result in (microphone.NO_CARD, microphone.FAILED):
+                    # The card can be missing for a moment (WirePlumber
+                    # restarting); say so only when it stays that way.
+                    failures += 1
+                    if failures == model.HYBRID_MICROPHONE_FAILURES:
+                        print("the camera's microphone could not be switched on "
+                              f"({result}); see docs/SETUP.md")
+                    time.sleep(1.5)
+                    continue
+                failures = 0
+                time.sleep(model.HYBRID_MICROPHONE_CHECK_SECONDS)
+
+        threading.Thread(target=watch, daemon=True).start()
 
     def _hybrid_stop(self, wait: bool = True) -> None:
         """Release the camera from the controller and wait for it to settle

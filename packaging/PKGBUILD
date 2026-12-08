@@ -51,6 +51,8 @@ package() {
     "$pkgdir/usr/lib/tmpfiles.d/decomposer-usb.conf"
   install -Dm644 packaging/51-opal-c1-microphone.conf \
     "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/51-opal-c1-microphone.conf"
+  install -Dm644 packaging/53-opal-c1-microphone-after-video.conf \
+    "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/53-opal-c1-microphone-after-video.conf"
   install -Dm644 packaging/decomposer.desktop \
     "$pkgdir/usr/share/applications/decomposer.desktop"
 }

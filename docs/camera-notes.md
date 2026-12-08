@@ -569,3 +569,43 @@ downgraded by depthai to 4000x3000 with no error, which sliced at
 47.8 MB boundaries is exactly a garbage feed. The adapter now raises on
 any delivered-size mismatch instead of streaming misaligned bytes, and
 32 MP is deliberately not offered.
+
+## 2026-12-08: the firmware in RAM dies if its microphone streams before the video
+
+From 2026-12-07 every boot through opal-controller ended about three seconds
+after the controller reported the firmware up, and Call mode fell back to the
+stored firmware. Measured on one camera, at 5000 Mbit/s, with
+`opalctl session --mic-nodes` (video opened 6 s after boot):
+
+| Microphone before the video opens | Result |
+|---|---|
+| PipeWire's usual 5 s open when the card appears | clean, 5 of 5 |
+| kept open by a dictation tool's keep-inputs-ready rule | lost, 2 of 2 |
+| kept open by `pw-record` from enumeration | lost |
+| closed after PipeWire's 5 s, reopened by `pw-record` 6 s after enumeration | lost 1.5 s later |
+| opened by `pw-record` 3 s after the video, held 12 s | clean |
+
+- **The trigger is the host streaming the microphone before the video is
+  opened**, whoever does it. What changed on 2026-12-05 was a dictation tool
+  that marks every ALSA input `node.slow-resume`, so WirePlumber never closed
+  the camera's microphone after its first look.
+- **The margin was always thin.** A held stream killed the firmware 5.31 s
+  after it began; PipeWire's own look ends at 5.00 s.
+- **Not the kernel, and not link power management.** The same kernel gave
+  clean and dead boots depending only on the microphone; the NO_LPM quirk on
+  `03e7:f63b` changed nothing.
+- **Nothing on the wire announces it.** A usbmon capture of a dying boot and
+  a clean one is the same until the device leaves: same requests, 288-byte
+  audio packets every 125 µs, real samples from about 0.2 s after boot. The
+  firmware console prints nothing.
+- **Not established:** what fails inside the firmware, and which moments
+  before the video are fatal (the reopened stream died after 1.5 s, so it is
+  not a fixed 5.3 s of audio).
+
+**Resolution:** `packaging/53-opal-c1-microphone-after-video.conf` starts the
+RAM-booted camera's sound card on its "off" profile, and the daemon switches
+it on (`adapters/microphone.py`) once the feed has streamed for
+`HYBRID_MICROPHONE_SECONDS`. Anything that restarts WirePlumber during a boot
+would reopen the microphone inside the fatal window; with the rule the card
+comes back off.
+

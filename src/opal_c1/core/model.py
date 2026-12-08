@@ -112,6 +112,25 @@ CALL_SENSOR_SIZE = (3840, 2160)
 HYBRID_HEALTHY_SECONDS = 30.0
 
 
+# Run from RAM, the camera's firmware drops off the bus if its microphone is
+# streaming in the seconds before the video is opened; with the video open a
+# held microphone is harmless (opened 0.9 s and 2.9 s after the video, and
+# held for 12 s, without a fault). The camera's sound card is therefore kept
+# off through the boot and switched on this long after the feed starts.
+HYBRID_MICROPHONE_SECONDS = 5.0
+# Afterwards the card is looked at this often, in case WirePlumber was
+# restarted and switched it off again, and this many failed attempts in a
+# row are worth a line in the log.
+HYBRID_MICROPHONE_CHECK_SECONDS = 10.0
+HYBRID_MICROPHONE_FAILURES = 8
+
+
+def hybrid_microphone_due(feed_seconds: float) -> bool:
+    """Whether a hybrid feed has streamed long enough for the microphone to
+    be switched on."""
+    return feed_seconds >= HYBRID_MICROPHONE_SECONDS
+
+
 # A controller session that ends by itself is restarted at once, so that it
 # is not discovered at the start of a call. This many endings inside the
 # window mean the session cannot be kept, and Call mode stops asking for it.
