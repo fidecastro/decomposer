@@ -147,7 +147,13 @@ def hybrid_losses_exceeded(loss_times, now: float) -> bool:
     return len(recent) >= HYBRID_LOSS_LIMIT
 
 
-def hybrid_plan(strikes: int) -> str:
+def captures_4k(width: int, height: int, in_width: int = 0, in_height: int = 0) -> bool:
+    """True if these settings make the camera itself stream 4K: the capture
+    size is the output size unless a separate one is set."""
+    return (int(in_width or width), int(in_height or height)) == CALL_SENSOR_SIZE
+
+
+def hybrid_plan(strikes: int, after_4k: bool = False) -> str:
     """What Call mode should run on after `strikes` feeds in a row died
     young under opal-controller.
 
@@ -155,10 +161,16 @@ def hybrid_plan(strikes: int) -> str:
     the camera a reboot). "fresh": the session itself is suspect, start a
     new one. "flash": stop trying and use the camera's stored firmware,
     which gives up the extra controls but is what the camera ships with.
+
+    `after_4k`: the session has streamed 4K. The firmware in RAM then drops
+    off the bus about a second into its next stream, whatever the size
+    (measured 6 times in 6; opal-controller's known limits). A reboot that
+    is chosen costs half a minute; one that is suffered costs that, a strike
+    and a frozen picture first. So such a session is never reused.
     """
     if strikes >= 4:
         return "flash"
-    if strikes >= 2:
+    if strikes >= 2 or after_4k:
         return "fresh"
     return "reuse"
 
