@@ -142,6 +142,19 @@ def seconds_since_enumeration() -> Optional[float]:
         return None
 
 
+def camera_boot() -> Optional[str]:
+    """A name for the camera's current time on the bus: it changes whenever
+    the camera enumerates again, which every boot of its firmware does. None
+    if the camera is absent."""
+    entry = find_camera()
+    if entry is None:
+        return None
+    try:
+        return f"{entry.name}:{(entry / 'devnum').read_text().strip()}"
+    except OSError:
+        return None
+
+
 def wait_until_capturable(timeout: float = 40.0) -> Optional[float]:
     """Call mode only: wait until the camera can be asked to stream.
 

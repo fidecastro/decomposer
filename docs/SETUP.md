@@ -214,13 +214,20 @@ still cost the session twice in 60 pauses, and a call must not begin with a
 40-second wait. `DECOMPOSER_HYBRID_PAUSE=1` lets you try pausing all the
 same.
 
-4K capture has a cost of its own. Once the camera has streamed 4K (the
-"4K" and "1080p · 4K cap" sizes), its firmware cannot start another
-stream: it drops off the USB bus about a second into the next one,
-whatever its size. decomposer therefore starts the camera again before
-the next stream whenever the last one was 4K, for example when you change
-the resolution. That takes about half a minute. The other sizes change
-without it.
+Changing the resolution restarts the video stream, not the camera. The
+firmware in RAM has a weakness there: what a closed stream leaves in its
+video sender can stop the next stream from starting, and after a 4K stream
+(the "4K" and "1080p · 4K cap" sizes) it always does: the camera drops off
+the USB bus about a second into the next stream. decomposer therefore
+tells opal-controller before it closes a stream, half a second ahead, so
+that the sender is empty by then, and again once the next stream is open.
+Measured this way: 22 stream starts in one session, six of them straight
+after a 4K stream, without a fault.
+
+This needs opal-controller v1.1.0 or later. With an older one decomposer
+starts the camera again after every 4K stream instead, which takes about
+half a minute; it does the same if a 4K stream ended without notice, for
+example because the engine crashed.
 
 ### Setting it up
 
@@ -308,8 +315,8 @@ Three things to know about it:
   picture, not with it. `decomposer status` says `mic off` until then.
 - Restarting WirePlumber during a session switches the microphone off
   again; decomposer switches it back on within about ten seconds.
-- It applies only to the firmware booted into RAM. On the stored firmware
-  the microphone behaves as before.
+- It applies only to the firmware booted into RAM. The stored firmware
+  needs no rule; see below.
 - WirePlumber remembers a sound-card profile chosen by hand (in pavucontrol,
   say) and restores it the moment the card appears, ahead of this rule. If
   you ever choose one for the camera, the protection is gone until the
@@ -319,6 +326,28 @@ Three things to know about it:
 Running `opalctl` yourself, without decomposer, leaves the microphone off
 with this rule installed. Switch it on in your sound settings (the card's
 profile), or run `pw-cli set-param <card id> Profile '{ index: 1, save: false }'`.
+
+### The microphone on the camera's own firmware
+
+The stored firmware has a narrower form of the same weakness, and it
+matters with or without opal-controller: if a program has held the
+microphone open since the camera booted (a dictation tool that keeps
+inputs ready does), the camera resets about two seconds into its first
+video stream, and again after every reboot that follows. Measured 7 times
+in 7. With the microphone closed for that first start the camera was clean
+12 times in 12, and from then on a streaming microphone did no harm.
+
+decomposer therefore looks before it starts the video on the stored
+firmware. If this is the first start since the camera booted and some
+program has the microphone open, it switches the camera's sound card off,
+starts the video, and switches the card back on six seconds later. Nothing
+is saved, and nothing is installed for it. What you may notice: a program
+that was recording from the camera's microphone loses it for those
+seconds, once per boot of the camera. `DECOMPOSER_MICROPHONE_GUARD=0`
+switches this off.
+
+It protects the video that decomposer starts. A program that opens the
+camera directly, while decomposer is not running, is not covered.
 
 If the controller cannot start, or its session keeps ending, decomposer says
 so in `decomposer status` and runs Call mode on the stored firmware.

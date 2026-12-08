@@ -394,6 +394,7 @@ fn main() -> Result<()> {
     let mut held_normal: Option<Vec<u8>> = None;
 
     let mut n: u64 = 0;
+    let mut stream_announced = false;
     loop {
         if paused {
             let send_wanted = sink.as_mut().map_or(true, |s| s.wants_frame());
@@ -417,7 +418,15 @@ fn main() -> Result<()> {
             }
             eprintln!("camera resumed");
         }
-        let frame = match source.next_frame()? {
+        let next = source.next_frame()?;
+        if !stream_announced {
+            // The first read is what starts the camera's stream, whether or
+            // not a frame came back. The daemon waits for this line before it
+            // tells opal-controller that the video is open.
+            stream_announced = true;
+            eprintln!("stream open {w}x{h}");
+        }
+        let frame = match next {
             Next::Frame(f) => f,
             Next::End => break,
             // A camera slow to start again: viewers keep the held frame for
