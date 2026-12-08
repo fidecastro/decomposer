@@ -65,16 +65,15 @@ on our test scene was sharper than the camera's own autofocus.
 **If you use the camera for calls, this is the setup we recommend.** What
 it asks of you:
 
-- About half an hour, once: build the controller and copy the firmware out
-  of your own camera. Nobody can hand you that file, and nothing is written
-  to the camera to get it. The controller's guide,
-  [Getting your camera's firmware](https://github.com/fidecastro/opal-controller/blob/main/docs/GETTING-THE-FIRMWARE.md), covers
-  all of it.
+- One command, once: `decomposer setup-hybrid`. It builds the controller
+  and copies the firmware out of your own camera, asking before each step.
+  Nobody can hand you that firmware, and nothing is written to the camera
+  to get it. It takes a few minutes, most of them the build.
 - The camera stays on, light included, while Call mode runs.
 
-decomposer works without it, and it is off until you switch it on:
+decomposer works without it.
 [docs/SETUP.md](docs/SETUP.md#recommended-call-mode-through-opal-controller)
-has the steps, and `decomposer doctor` tells you which are done.
+says what each step does, and `decomposer doctor` tells you where you are.
 
 ## Get it running
 
