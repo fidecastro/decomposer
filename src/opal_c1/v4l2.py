@@ -263,6 +263,37 @@ def output_ready(dev_path: str) -> bool:
         os.close(fd)
 
 
+_FMTDESC_FMT = "<III32sII3I"
+VIDIOC_ENUM_FMT = _iowr(2, struct.calcsize(_FMTDESC_FMT))
+V4L2_BUF_TYPE_VIDEO_CAPTURE = 1
+
+
+def capture_formats_visible(dev_path: str) -> bool:
+    """True if a program opening the node now can list its capture formats.
+
+    This is the question PipeWire asks of a camera, asked the same way. An
+    exclusive-caps v4l2loopback node answers it only while its producer is
+    streaming: keep_format makes an idle node report itself as a camera, but
+    the driver still refuses VIDIOC_ENUM_FMT on the capture side until the
+    producer's STREAMON (v4l2loopback 0.15, check_buffer_capability). PipeWire
+    keeps whatever list it got the first time, so a camera first looked at
+    while idle stays listed with no formats, and browsers leave it out.
+    """
+    try:
+        fd = os.open(dev_path, os.O_RDWR | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        buf = bytearray(struct.pack(_FMTDESC_FMT, 0, V4L2_BUF_TYPE_VIDEO_CAPTURE,
+                                    0, b"", 0, 0, 0, 0, 0))
+        fcntl.ioctl(fd, VIDIOC_ENUM_FMT, buf, True)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
 def capture_ready(dev_path: str = "/dev/video0") -> bool:
     """True if the node exists *and* answers as a capture device.
 
