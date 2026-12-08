@@ -182,47 +182,68 @@ on-camera person mask.
 This is the setup we recommend for calls: it is the only one in which the
 camera's microphone and its full set of controls work together.
 
-It is still opt-in, for two reasons. It needs a one-time setup that
-decomposer cannot do for you (below). And it has one limit: in this mode
-decomposer does not pause the camera. **It stays on, light included, for as long as Call mode runs.**
+It has one limit: in this mode decomposer does not pause the camera.
+**It stays on, light included, for as long as Call mode runs.**
 Kept on, it ran three one-hour soaks and a real call without a fault. The
 controller itself now stops and restarts the stream as reliably as the
 stored firmware (0 of 300 restarts failed), but pausing through decomposer
 still cost the session twice in 60 pauses, and a call must not begin with a
-40-second wait. If you want the camera to switch off when no application is
-using it, stay on the default, or set `DECOMPOSER_HYBRID_PAUSE=1` as well to
-try pausing. Use a controller build from 2026-11-18 or later; older ones
-lose the camera far more often.
+40-second wait. `DECOMPOSER_HYBRID_PAUSE=1` lets you try pausing all the
+same.
 
 ### Setting it up
 
-1. **Build the controller and get your camera's firmware.** Follow
-   [Getting your camera's firmware](https://github.com/fidecastro/opal-controller/blob/main/docs/GETTING-THE-FIRMWARE.md)
-   in the controller's repository, to the end of its first session. It
-   builds `opalctl`, copies the firmware out of your own camera without
-   writing to it, and leaves three files in
-   `~/.local/share/opal-controller/`: `firmware.mvcmd`, `camTuning.bin` and
-   `detection.blob`. Opal's firmware cannot be distributed, which is why
-   this step is yours. Its last step runs a 20-second session: if that ends
-   with `clean`, the camera and the cable are fit for this.
-2. **Install the two microphone rules** given below (names the microphone,
-   and keeps it closed while the camera boots).
-3. **Switch it on**: set `DECOMPOSER_HYBRID=1` for the daemon. For the user
-   service, `systemctl --user edit decomposer` and add:
+```
+decomposer setup-hybrid
+```
 
-   ```
-   [Service]
-   Environment=DECOMPOSER_HYBRID=1
-   ```
+It does the whole setup, says what each step involves and asks before
+doing it. Steps already done are skipped, so it can be stopped and run
+again; `decomposer setup-hybrid --check` only reports.
 
-   then `systemctl --user restart decomposer`.
-4. **Check**: after about 30 seconds `decomposer status` shows
-   `hybrid    on`, and the Call page of the panel has Focus and White
-   balance rows. `decomposer doctor` lists each of these steps as done or
-   missing.
+1. **Builds opal-controller.** It fetches the controller release this
+   version of decomposer was tested with into
+   `~/.local/share/decomposer/opal-controller`, builds it at low priority
+   and installs `opalctl` in `~/.local/bin`. The controller needs one
+   particular 2022 version of Luxonis's host library and compiles it: 77
+   seconds on the laptop this was developed on, downloads included, and
+   about 190 MB of disk. It needs git, CMake, Ninja, a C++17 compiler, Python 3
+   with `venv`, and the development files of libusb-1.0 and zlib; it names
+   whatever is missing and stops. It never asks for root.
+2. **Installs the two microphone rules** described below into
+   `~/.config/wireplumber/wireplumber.conf.d/`, and offers to restart
+   WirePlumber so that they take effect.
+3. **Copies the firmware out of your camera.** Opal's firmware cannot be
+   distributed, so the only copy you may use is the one in the camera you
+   own. The copy reads the camera's flash and writes nothing to it. For
+   about a minute the camera is taken from decomposer, whose service is
+   stopped, and started again once the files are there. The result is one file,
+   `~/.local/share/opal-controller/opal-c1-flash.bin`, and three taken out
+   of it beside it: `firmware.mvcmd`, `camTuning.bin` and `detection.blob`.
+   Keep the first; publish none of them. This step needs
+   [uv](https://docs.astral.sh/uv/) and the udev rules above.
+4. **Done.** About 30 seconds after decomposer has started again,
+   `decomposer status` shows `hybrid    on`, and the Call page of the panel
+   has Focus and White balance rows.
+
+From then on Call mode runs through the controller whenever `opalctl` and
+the three files are there. There is no switch to set: having copied the
+firmware out of your own camera is the choice. To go back to the stored
+firmware without removing anything, set `DECOMPOSER_HYBRID=0` for the
+daemon (`systemctl --user edit decomposer`, then under `[Service]`:
+`Environment=DECOMPOSER_HYBRID=0`).
 
 decomposer looks for `opalctl` on `PATH`, then at `~/.local/bin/opalctl`
 (`DECOMPOSER_OPALCTL` names another place), and needs all three files.
+
+To do the same by hand, or to use the controller without decomposer, the
+controller's own guide is
+[Getting your camera's firmware](https://github.com/fidecastro/opal-controller/blob/main/docs/GETTING-THE-FIRMWARE.md).
+
+### The microphone rules
+
+`setup-hybrid` installs both of these; this is what they are for, and how
+to install them by hand.
 
 Run this way the camera's microphone carries a generic USB name, and
 applications list it as "Myriad VPU [Movidius Neural Compute Stick]". To

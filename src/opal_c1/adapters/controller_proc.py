@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional, Tuple
 
 from opal_c1.adapters.uvc_cam import UvcBackend
+from opal_c1.core.hybrid_setup import HYBRID_FILES
 from opal_c1.core.model import (
     CALL_SENSOR_SIZE,
     EFFECTS,
@@ -35,6 +36,10 @@ from opal_c1.core.model import (
     Mode,
     to_sensor_region,
 )
+
+
+def hybrid_switched_off(env: Mapping[str, str] = os.environ) -> bool:
+    return env.get("DECOMPOSER_HYBRID", "").strip().lower() in ("0", "no", "off", "false")
 
 
 @dataclass(frozen=True)
@@ -54,17 +59,18 @@ def data_dir(env: Mapping[str, str] = os.environ) -> Path:
 def hybrid_config(env: Mapping[str, str] = os.environ) -> Optional[HybridConfig]:
     """What is needed to run Call mode through the controller, or None.
 
-    Opt-in: DECOMPOSER_HYBRID=1, with the controller and the camera's
-    firmware files installed. It is not the default because a hybrid session
-    does not survive its video stream being stopped and started (measured:
-    every restart one second after a stop failed, about one in fifteen after
-    longer pauses, against none of 42 on the stored firmware). decomposer
-    therefore keeps the camera streaming for as long as hybrid Call mode
-    runs, light included, which is a choice for the user to make. The
-    firmware image and tuning blob come from the user's own camera and are
-    never shipped.
+    Used whenever the controller and the camera's three files are installed:
+    nobody has those by accident, because the files have to be copied out of
+    the owner's own camera (`decomposer setup-hybrid`). DECOMPOSER_HYBRID=0
+    turns it off.
+
+    The cost the owner accepts with it: a hybrid session does not reliably
+    survive its video stream being stopped and started through decomposer
+    (2 of 60 pauses went wrong), so decomposer keeps the camera streaming
+    for as long as hybrid Call mode runs, light included. The firmware image
+    and tuning blob come from the user's own camera and are never shipped.
     """
-    if env.get("DECOMPOSER_HYBRID", "0").strip().lower() not in ("1", "yes", "on", "true"):
+    if hybrid_switched_off(env):
         return None
     binary = env.get("DECOMPOSER_OPALCTL") or shutil.which("opalctl")
     if not binary:
@@ -87,16 +93,13 @@ def hybrid_config(env: Mapping[str, str] = os.environ) -> Optional[HybridConfig]
     )
 
 
-HYBRID_FILES = ("firmware.mvcmd", "camTuning.bin", "detection.blob")
-
-
 @dataclass(frozen=True)
 class HybridReadiness:
     """How far along the setup of hybrid Call mode is, step by step."""
 
     binary: Optional[str]         # opalctl, where found
     missing: Tuple[str, ...]      # the camera's files not yet in data_dir()
-    asked_for: bool               # DECOMPOSER_HYBRID set in this environment
+    switched_off: bool            # DECOMPOSER_HYBRID=0 in this environment
 
     @property
     def installed(self) -> bool:
@@ -106,7 +109,7 @@ class HybridReadiness:
 def hybrid_readiness(env: Mapping[str, str] = os.environ) -> HybridReadiness:
     """The same checks as hybrid_config(), reported one by one, for doctor.
 
-    `asked_for` describes the environment it is given. The daemon's own
+    `switched_off` describes the environment it is given. The daemon's own
     environment decides; a shell usually does not carry the service's
     setting, so ask the daemon's status as well.
     """
@@ -116,8 +119,7 @@ def hybrid_readiness(env: Mapping[str, str] = os.environ) -> HybridReadiness:
         binary = str(candidate) if candidate.is_file() else None
     data = data_dir(env)
     missing = tuple(name for name in HYBRID_FILES if not (data / name).is_file())
-    asked = env.get("DECOMPOSER_HYBRID", "0").strip().lower() in ("1", "yes", "on", "true")
-    return HybridReadiness(binary=binary, missing=missing, asked_for=asked)
+    return HybridReadiness(binary=binary, missing=missing, switched_off=hybrid_switched_off(env))
 
 
 class HybridController:
