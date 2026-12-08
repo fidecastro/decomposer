@@ -18,6 +18,7 @@ from opal_c1.adapters.controller_proc import (
     HybridConfig,
     HybridController,
     hybrid_config,
+    hybrid_readiness,
 )
 from opal_c1.core import model
 from opal_c1.core.model import Mode
@@ -141,6 +142,23 @@ def test_no_hybrid_without_all_of_the_cameras_files(tmp_path, missing):
     env = _install(tmp_path)
     (tmp_path / "share/opal-controller" / missing).unlink()
     assert hybrid_config(env) is None
+
+
+def test_readiness_reports_each_step_of_the_setup(tmp_path):
+    env = _install(tmp_path)
+    ready = hybrid_readiness(env)
+    assert ready.installed and ready.asked_for and ready.missing == ()
+
+    (tmp_path / "share/opal-controller/detection.blob").unlink()
+    ready = hybrid_readiness(env)
+    assert ready.binary and ready.missing == ("detection.blob",) and not ready.installed
+
+    del env["DECOMPOSER_HYBRID"]
+    assert not hybrid_readiness(env).asked_for
+
+    bare = {"HOME": str(tmp_path / "nobody"), "XDG_DATA_HOME": str(tmp_path / "empty"), "PATH": ""}
+    ready = hybrid_readiness(bare)
+    assert ready.missing == ("firmware.mvcmd", "camTuning.bin", "detection.blob")
 
 
 # -- the controller adapter -------------------------------------------------
