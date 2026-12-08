@@ -14,6 +14,11 @@
 # without keep_format the driver forgets the format when the setter closes.
 # The engine re-pins its real format when it attaches.
 #
+# This makes the device a camera, not an answerable one: the driver lists its
+# capture formats only while a producer is streaming. PipeWire keeps the first
+# answer it gets, so the daemon checks PipeWire's copy each time the engine
+# starts (src/opal_c1/adapters/pipewire.py).
+#
 # THE FILENAME NUMBER MATTERS, and so does PROGRAM (not RUN). PROGRAM executes
 # while the rules are processed, which is before 60-persistent-v4l.rules runs
 # v4l_id (so udev also records the device as a capture device) and before the

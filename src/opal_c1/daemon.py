@@ -295,6 +295,11 @@ class Daemon:
         # The engine is reachable only through the EngineHandle chokepoint;
         # created lazily so a missing binary fails with advice, not at import.
         self._engine = None
+        # Set by serve(): checks, each time the engine starts, that PipeWire
+        # offers the virtual cameras, and repairs it if not. None everywhere
+        # else, so nothing but the running service can restart WirePlumber.
+        self._pipewire_guard = None
+        self._pipewire_checking = threading.Lock()
         self.preview_sock = runtime_dir() / "preview.sock"
         self._pump: Optional[threading.Thread] = None
         self._pump_stop = threading.Event()
@@ -457,7 +462,9 @@ class Daemon:
         for attempt in range(1, attempts + 1):
             try:
                 handle.stop()
-                handle.start(self._engine_config(from_stdin))
+                config = self._engine_config(from_stdin)
+                handle.start(config)
+                self._check_pipewire((config.output, config.normal_output))
                 return
             except RuntimeError as e:
                 last = e
@@ -465,6 +472,32 @@ class Daemon:
                 if attempt < attempts:
                     time.sleep(2.0 * attempt)
         raise RuntimeError(f"engine would not start after {attempts} attempts: {last}")
+
+    def _check_pipewire(self, outputs) -> None:
+        """In the background, see that PipeWire offers the cameras the engine
+        has just started feeding (adapters/pipewire.py has the why).
+
+        A repair that did not work is not tried again: restarting WirePlumber
+        interrupts audio, and once is enough to learn it does not help here.
+        """
+        guard = self._pipewire_guard
+        paths = [p for p in outputs if p and str(p).startswith("/dev/")]
+        if guard is None or not paths:
+            return
+
+        def run():
+            if not self._pipewire_checking.acquire(blocking=False):
+                return
+            try:
+                outcome = guard(paths)
+                if outcome in ("unrepaired", "restart-failed"):
+                    self._pipewire_guard = None
+            except Exception as e:
+                print(f"PipeWire camera check failed: {type(e).__name__}: {e}")
+            finally:
+                self._pipewire_checking.release()
+
+        threading.Thread(target=run, daemon=True).start()
 
     def _flip_bits(self) -> int:
         """bit 0 mirrors horizontally, bit 1 vertically; both is a 180 turn."""
@@ -2343,6 +2376,10 @@ class Daemon:
         server.listen(8)
         server.settimeout(0.5)
         print(f"daemon listening on {path}")
+        if os.environ.get("DECOMPOSER_PIPEWIRE_REPAIR", "1") != "0":
+            from opal_c1.adapters import pipewire
+
+            self._pipewire_guard = pipewire.ensure_cameras_offered
 
         threading.Thread(target=self._transition_worker, daemon=True).start()
         threading.Thread(target=self._supervise, daemon=True).start()
