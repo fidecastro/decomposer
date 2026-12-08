@@ -38,7 +38,7 @@ class SetupFacts:
 
 @dataclass(frozen=True)
 class SetupStep:
-    key: str        # controller | firmware | microphone | on
+    key: str        # controller | microphone | firmware | on
     title: str
     done: bool
     what: str = ""      # what doing it involves, for the person deciding
@@ -60,6 +60,15 @@ def plan(facts: SetupFacts, ref: str = CONTROLLER_REF) -> List[SetupStep]:
                "~/.local/bin",
         blocked=blocked))
 
+    steps.append(SetupStep(
+        "microphone", "microphone rules", not facts.rules_missing,
+        what="install the WirePlumber rules that name the microphone and "
+             "keep it closed while the camera boots ("
+             + ", ".join(facts.rules_missing or MICROPHONE_RULES) + ")",
+        blocked="" if facts.rules_available else
+                "the rule files are not beside this installation: copy them "
+                "from decomposer's packaging/ (docs/SETUP.md)"))
+
     blocked = ""
     if facts.dump:
         what = f"take the three files out of {facts.dump} (the camera is not involved)"
@@ -77,19 +86,13 @@ def plan(facts: SetupFacts, ref: str = CONTROLLER_REF) -> List[SetupStep]:
         what=what, blocked=blocked))
 
     steps.append(SetupStep(
-        "microphone", "microphone rules", not facts.rules_missing,
-        what="install the WirePlumber rules that name the microphone and "
-             "keep it closed while the camera boots ("
-             + ", ".join(facts.rules_missing or MICROPHONE_RULES) + ")",
-        blocked="" if facts.rules_available else
-                "the rule files are not beside this installation: copy them "
-                "from decomposer's packaging/ (docs/SETUP.md)"))
-
-    steps.append(SetupStep(
         "on", "switched on", not facts.switched_off,
         blocked="DECOMPOSER_HYBRID=0 is set, here or for the service: "
                 "remove it (systemctl --user edit decomposer) to use the "
                 "controller" if facts.switched_off else ""))
+    # The rules come before the camera's step on purpose: decomposer is
+    # started again at the end of that one, and WirePlumber must not be
+    # restarted while the camera is booting.
     return steps
 
 
