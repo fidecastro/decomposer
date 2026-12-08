@@ -11,6 +11,7 @@ needs. There is no other way to talk to the engine.
 
 from __future__ import annotations
 
+import re
 import socket
 import subprocess
 import threading
@@ -18,7 +19,7 @@ import time
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional, Tuple
 
 from opal_c1.core.model import (
     EngineConfig,
@@ -28,6 +29,8 @@ from opal_c1.core.model import (
 
 LOG_LINES = 12
 READY_TIMEOUT = 8.0
+# The engine's line once its first read has started the camera's stream.
+STREAM_OPEN = re.compile(r"stream open (\d+)x(\d+)")
 
 
 class EngineHandle:
@@ -42,6 +45,16 @@ class EngineHandle:
         self._log_lock = threading.Lock()
         self.config: Optional[EngineConfig] = None
         self.started_at = 0.0
+        # The capture size the engine reported once its stream was open;
+        # None until then.
+        self.stream_size: Optional[Tuple[int, int]] = None
+        # Every way the engine stops and starts passes through this class,
+        # so these two are called at every close and open of the camera's
+        # stream: on_closing while a live engine still reads the camera,
+        # just before it is stopped, and on_started(config) once a new
+        # engine is up.
+        self.on_closing: Optional[Callable[[], None]] = None
+        self.on_started: Optional[Callable[[EngineConfig], None]] = None
 
     # -- observability ----------------------------------------------------
 
@@ -73,6 +86,7 @@ class EngineHandle:
             self._control.unlink()
         with self._log_lock:
             self._log = []
+        self.stream_size = None
 
         cmd = (
             [self._binary]
@@ -99,6 +113,9 @@ class EngineHandle:
                     "engine exited immediately: " + (self.log_text() or "no output")
                 )
             if self._control.exists():
+                if self.on_started is not None:
+                    with suppress(Exception):
+                        self.on_started(config)
                 return
             time.sleep(0.1)
         raise RuntimeError(
@@ -110,6 +127,9 @@ class EngineHandle:
         proc = self._proc
         if proc is None:
             return
+        if proc.poll() is None and self.on_closing is not None:
+            with suppress(Exception):
+                self.on_closing()
         with suppress(Exception):
             proc.terminate()
             proc.wait(timeout=5)
@@ -175,6 +195,9 @@ class EngineHandle:
             line = raw.decode(errors="replace").rstrip()
             if not line:
                 continue
+            opened = STREAM_OPEN.fullmatch(line)
+            if opened and proc is self._proc:
+                self.stream_size = (int(opened.group(1)), int(opened.group(2)))
             with self._log_lock:
                 self._log.append(line)
                 del self._log[:-LOG_LINES]

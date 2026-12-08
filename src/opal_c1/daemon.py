@@ -318,7 +318,15 @@ class Daemon:
         self._hybrid_struck = None
         # The controller's current session has streamed 4K, after which it
         # cannot start another stream (core.model.hybrid_plan).
+        # True while a 4K stream of this session may have been closed
+        # without the camera being told first (_camera_closing).
         self._hybrid_streamed_4k = False
+        # The boot of the camera (modes.camera_boot) whose first video start
+        # on the stored firmware is behind us.
+        self._flash_video_started: Optional[str] = None
+        # Set by run(): only the real daemon touches the machine's sound
+        # cards (DECOMPOSER_MICROPHONE_GUARD=0 switches it off).
+        self._flash_microphone_guard = False
         # When the controller's session ended by itself (monotonic times).
         self._hybrid_losses: list = []
         self._hybrid_lost_since = None
@@ -388,7 +396,49 @@ class Daemon:
             self._engine = EngineHandle(
                 binary, runtime_dir() / "engine.sock", self.preview_sock
             )
+            self._engine.on_closing = self._camera_closing
+            self._engine.on_started = self._camera_opened
         return self._engine
+
+    def _camera_closing(self) -> None:
+        """The engine is about to be stopped, and with it the camera's
+        stream. Under opal-controller the camera is told first, so that its
+        video sender is empty when the stream closes (HYBRID_DRAIN_SECONDS).
+
+        A close that could not be announced leaves the 4K mark standing, and
+        the next entry then starts the camera afresh.
+        """
+        controller = self._hybrid
+        if controller is None or not controller.alive():
+            return
+        try:
+            controller.command("drain")
+        except (ValueError, OSError):
+            return  # an older controller, or one that is not streaming
+        time.sleep(model.HYBRID_DRAIN_SECONDS)
+        self._hybrid_streamed_4k = False
+
+    def _camera_opened(self, config) -> None:
+        """A new engine is up. Under opal-controller, wait for it to have
+        the camera's stream open and say so: the controller then sets the
+        camera's scaler to the stream's size, which the camera itself only
+        does when the size changed."""
+        controller = self._hybrid
+        engine = self._engine
+        if controller is None or engine is None or config.input == "-":
+            return
+        deadline = time.monotonic() + model.HYBRID_STREAM_OPEN_WAIT
+        while engine.stream_size is None and engine.alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        width, height = engine.stream_size or (
+            config.in_width or config.width, config.in_height or config.height
+        )
+        if model.captures_4k(width, height):
+            self._hybrid_streamed_4k = True
+        try:
+            controller.command(f"resume {width} {height}")
+        except (ValueError, OSError):
+            pass  # an older controller never emptied the sender either
 
     def _engine_config(self, from_stdin: bool) -> model.EngineConfig:
         """Desired engine state, assembled from daemon state in one place.
@@ -460,21 +510,97 @@ class Daemon:
         fail to stream. Retrying is more reliable than trying to predict how
         long the hardware needs.
         """
+        from opal_c1.modes import camera_boot
+
         handle = self._handle()
         last = None
-        for attempt in range(1, attempts + 1):
-            try:
-                handle.stop()
-                config = self._engine_config(from_stdin)
-                handle.start(config)
-                self._check_pipewire((config.output, config.normal_output))
+        on_flash = not from_stdin and self._hybrid is None
+        aside = (
+            on_flash and self._flash_microphone_guard and self._flash_microphone_aside()
+        )
+        try:
+            for attempt in range(1, attempts + 1):
+                try:
+                    handle.stop()
+                    config = self._engine_config(from_stdin)
+                    handle.start(config)
+                    if on_flash:
+                        self._flash_video_started = camera_boot()
+                    self._check_pipewire((config.output, config.normal_output))
+                    return
+                except RuntimeError as e:
+                    last = e
+                    handle.stop()
+                    if attempt < attempts:
+                        time.sleep(2.0 * attempt)
+            raise RuntimeError(f"engine would not start after {attempts} attempts: {last}")
+        finally:
+            if aside:
+                self._flash_microphone_back()
+
+    def _flash_microphone_aside(self) -> bool:
+        """Close the camera's microphone if the video is about to start for
+        the first time since the camera booted on its stored firmware and
+        some program is holding the microphone open: that start would reset
+        the camera (FLASH_MICROPHONE_SECONDS). True if it was closed, and
+        must be switched on again."""
+        from opal_c1.adapters import microphone
+        from opal_c1.modes import camera_boot, on_flash_firmware
+
+        boot = camera_boot()
+        if boot is None or boot == self._flash_video_started or not on_flash_firmware():
+            return False
+        if not microphone.capture_open():
+            return False
+        result = microphone.switch_off()
+        if result != microphone.SWITCHED_OFF:
+            print("a program is holding the camera's microphone open and it could "
+                  f"not be closed ({result}); the camera may reset as the video starts")
+            return False
+        for _ in range(20):
+            if not microphone.capture_open():
+                break
+            time.sleep(0.1)
+        print("camera microphone closed while the video starts: the camera "
+              "resets if it is streaming at its first video start")
+        return True
+
+    def _flash_microphone_back(self) -> None:
+        """Switch the microphone on again a few seconds into the video."""
+
+        def back() -> None:
+            from opal_c1.adapters import microphone
+            from opal_c1.modes import on_flash_firmware
+
+            time.sleep(model.FLASH_MICROPHONE_SECONDS)
+            result = microphone.FAILED
+            for _ in range(model.FLASH_MICROPHONE_RETRIES):
+                result = microphone.switch_on(product=microphone.FLASH_PRODUCT_ID)
+                if result in (microphone.SWITCHED_ON, microphone.ALREADY_ON):
+                    print("camera microphone switched back on")
+                    return
+                time.sleep(model.FLASH_MICROPHONE_RETRY_SECONDS)
+            # A camera that has enumerated again has its card back on by
+            # itself, and then there is no "off" card to find.
+            if on_flash_firmware() and result == microphone.FAILED:
+                print("the camera's microphone could not be switched back on; "
+                      "replugging the camera or restarting WirePlumber does it")
+
+        threading.Thread(target=back, daemon=True).start()
+
+    def _flash_microphone_repair(self) -> None:
+        """At start: a daemon that was killed between closing the microphone
+        and switching it back on left the card off. Nothing else switches it
+        off without saving that choice, so an unsaved "off" is ours."""
+        from opal_c1.adapters import microphone
+
+        try:
+            if microphone.stored_profile() == "off":
                 return
-            except RuntimeError as e:
-                last = e
-                handle.stop()
-                if attempt < attempts:
-                    time.sleep(2.0 * attempt)
-        raise RuntimeError(f"engine would not start after {attempts} attempts: {last}")
+            if microphone.switch_on(product=microphone.FLASH_PRODUCT_ID) == microphone.SWITCHED_ON:
+                print("camera microphone switched back on (it had been left off)")
+        except Exception as e:
+            print(f"warning: could not check the camera's microphone: {e}")
 
     def _check_pipewire(self, outputs) -> None:
         """In the background, see that PipeWire offers the cameras the engine
@@ -780,9 +906,9 @@ class Daemon:
         if plan == "reuse" and self._hybrid is not None and self._hybrid.ready():
             return self._hybrid
         if self._hybrid_streamed_4k and self._hybrid is not None:
-            print("the camera has streamed 4K since it was started, and its "
-                  "firmware cannot start another stream after that: "
-                  "starting it again (about half a minute)")
+            print("a 4K stream was closed without the camera being told "
+                  "first, and its firmware cannot start another stream after "
+                  "that: starting it again (about half a minute)")
         # No waiting for the stored firmware here: the new controller waits
         # for it itself, and reclaims a camera its predecessor left behind.
         self._hybrid_stop(wait=False)
@@ -2397,6 +2523,9 @@ class Daemon:
             from opal_c1.adapters import pipewire
 
             self._pipewire_guard = pipewire.ensure_cameras_offered
+        if os.environ.get("DECOMPOSER_MICROPHONE_GUARD", "1") != "0":
+            self._flash_microphone_guard = True
+            self._flash_microphone_repair()
 
         threading.Thread(target=self._transition_worker, daemon=True).start()
         threading.Thread(target=self._supervise, daemon=True).start()
