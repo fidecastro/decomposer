@@ -164,7 +164,7 @@ Away from Omarchy the unit runs `daemon --tray`, so the system tray has a
 button for the panel. `install-service --no-tray` leaves it out, and
 `--tray` forces it.
 
-## Studio's controls in Call mode (opal-controller)
+## Recommended: Call mode through opal-controller
 
 Call mode normally runs the camera's stored firmware, which offers video and
 the microphone but keeps focus and white balance automatic. With
@@ -179,8 +179,12 @@ returns it to the stored firmware.
 What stays Studio-only: frame rates above 30, the 4:3 12 MP mode and the
 on-camera person mask.
 
-It is opt-in, because of one limit. In this mode decomposer does not pause
-the camera. **It stays on, light included, for as long as Call mode runs.**
+This is the setup we recommend for calls: it is the only one in which the
+camera's microphone and its full set of controls work together.
+
+It is still opt-in, for two reasons. It needs a one-time setup that
+decomposer cannot do for you (below). And it has one limit: in this mode
+decomposer does not pause the camera. **It stays on, light included, for as long as Call mode runs.**
 Kept on, it ran three one-hour soaks and a real call without a fault. The
 controller itself now stops and restarts the stream as reliably as the
 stored firmware (0 of 300 restarts failed), but pausing through decomposer
@@ -190,13 +194,35 @@ using it, stay on the default, or set `DECOMPOSER_HYBRID_PAUSE=1` as well to
 try pausing. Use a controller build from 2026-11-18 or later; older ones
 lose the camera far more often.
 
-To turn it on, set `DECOMPOSER_HYBRID=1` for the daemon (for the user
-service: `Environment=DECOMPOSER_HYBRID=1` under `[Service]`) and have:
+### Setting it up
 
-- `opalctl` on `PATH` or at `~/.local/bin/opalctl` (or `DECOMPOSER_OPALCTL`);
-- `~/.local/share/opal-controller/firmware.mvcmd`, `camTuning.bin` and
-  `detection.blob`, taken from your own camera (the controller's
-  documentation describes how). All three are needed.
+1. **Build the controller and get your camera's firmware.** Follow
+   [Getting your camera's firmware](https://github.com/fidecastro/opal-controller/blob/main/docs/GETTING-THE-FIRMWARE.md)
+   in the controller's repository, to the end of its first session. It
+   builds `opalctl`, copies the firmware out of your own camera without
+   writing to it, and leaves three files in
+   `~/.local/share/opal-controller/`: `firmware.mvcmd`, `camTuning.bin` and
+   `detection.blob`. Opal's firmware cannot be distributed, which is why
+   this step is yours. Its last step runs a 20-second session: if that ends
+   with `clean`, the camera and the cable are fit for this.
+2. **Install the two microphone rules** given below (names the microphone,
+   and keeps it closed while the camera boots).
+3. **Switch it on**: set `DECOMPOSER_HYBRID=1` for the daemon. For the user
+   service, `systemctl --user edit decomposer` and add:
+
+   ```
+   [Service]
+   Environment=DECOMPOSER_HYBRID=1
+   ```
+
+   then `systemctl --user restart decomposer`.
+4. **Check**: after about 30 seconds `decomposer status` shows
+   `hybrid    on`, and the Call page of the panel has Focus and White
+   balance rows. `decomposer doctor` lists each of these steps as done or
+   missing.
+
+decomposer looks for `opalctl` on `PATH`, then at `~/.local/bin/opalctl`
+(`DECOMPOSER_OPALCTL` names another place), and needs all three files.
 
 Run this way the camera's microphone carries a generic USB name, and
 applications list it as "Myriad VPU [Movidius Neural Compute Stick]". To

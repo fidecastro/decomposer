@@ -950,6 +950,7 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
     from opal_c1.daemon import Client
 
     send_node, normal_node = "/dev/video10", "/dev/video11"
+    live = {}
     try:
         live = Client().request(cmd="status")
         send_node = live.get("output") or send_node
@@ -1027,9 +1028,15 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
                  "another USB 3 cable; see docs/SETUP.md \u00a7 USB 2 recovery")
 
     # Optional: Studio's controls in Call mode.
-    from opal_c1.adapters.controller_proc import data_dir, hybrid_config
-    if hybrid_config() is not None:
-        check(True, "opal-controller", "installed; Call mode uses it")
+    # The daemon's environment decides whether it is switched on, and a
+    # shell rarely carries the service's setting: ask the daemon too.
+    from opal_c1.adapters.controller_proc import data_dir, hybrid_readiness
+    ready = hybrid_readiness()
+    in_use = bool(live.get("hybrid"))
+    if in_use or (ready.installed and ready.asked_for):
+        check(True, "opal-controller",
+              "in use: Call mode runs the camera's firmware from RAM" if in_use
+              else "installed and switched on; Call mode will use it")
         label = _c1_microphone_label()
         if "Opal" in label:
             check(True, "microphone name", label)
@@ -1053,10 +1060,26 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
                   "WirePlumber; see docs/SETUP.md")
     else:
         optional("opal-controller", "not in use",
-                 "optional: DECOMPOSER_HYBRID=1, with opalctl on PATH and "
-                 f"firmware.mvcmd, camTuning.bin and detection.blob in {data_dir()}, gives Call "
-                 "mode Studio's controls and keeps the camera on; "
-                 "see docs/SETUP.md")
+                 "recommended for calls: it gives Call mode manual focus, "
+                 "white balance and effects with the microphone on, and keeps "
+                 "the camera on. Three steps, in docs/SETUP.md under "
+                 "'Recommended: Call mode through opal-controller':")
+        if ready.binary:
+            check(True, "  1. opalctl", ready.binary)
+        else:
+            optional("  1. opalctl", "not found",
+                     "build it from github.com/fidecastro/opal-controller")
+        if not ready.missing:
+            check(True, "  2. your camera's firmware files", str(data_dir()))
+        else:
+            optional("  2. your camera's firmware files",
+                     "missing " + ", ".join(ready.missing),
+                     f"copy them out of your own camera into {data_dir()}: "
+                     "the controller's docs/GETTING-THE-FIRMWARE.md")
+        optional("  3. switched on", "no",
+                 "set DECOMPOSER_HYBRID=1 for the daemon and restart it"
+                 + (" (it is set in this shell, but the running daemon does "
+                    "not have it)" if ready.asked_for else ""))
 
     quirks = Path("/sys/module/usbcore/parameters/quirks")
     quirk_ok = quirks.is_file() and "03e7:f63d" in quirks.read_text()
