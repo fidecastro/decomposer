@@ -316,6 +316,9 @@ class Daemon:
         # core.model.hybrid_plan.
         self._hybrid_strikes = 0
         self._hybrid_struck = None
+        # The controller's current session has streamed 4K, after which it
+        # cannot start another stream (core.model.hybrid_plan).
+        self._hybrid_streamed_4k = False
         # When the controller's session ended by itself (monotonic times).
         self._hybrid_losses: list = []
         self._hybrid_lost_since = None
@@ -728,6 +731,13 @@ class Daemon:
             backend = UvcBackend()
         backend.attach()
         self._backend = backend
+        if controller is not None and model.captures_4k(
+            self.state.width, self.state.height,
+            self.state.in_width, self.state.in_height,
+        ):
+            # Noted before the engine starts: a start that fails may still
+            # have opened the stream.
+            self._hybrid_streamed_4k = True
         self._engine_up(from_stdin=False)
         with self.lock:
             self.state.running = True
@@ -752,7 +762,9 @@ class Daemon:
         if config is None:
             self._hybrid_stop()
             return None
-        plan = model.hybrid_plan(self._hybrid_strikes)
+        plan = model.hybrid_plan(
+            self._hybrid_strikes, after_4k=self._hybrid_streamed_4k
+        )
         if model.hybrid_losses_exceeded(self._hybrid_losses, time.monotonic()):
             plan = "flash"
         if plan == "flash":
@@ -767,6 +779,10 @@ class Daemon:
             return None
         if plan == "reuse" and self._hybrid is not None and self._hybrid.ready():
             return self._hybrid
+        if self._hybrid_streamed_4k and self._hybrid is not None:
+            print("the camera has streamed 4K since it was started, and its "
+                  "firmware cannot start another stream after that: "
+                  "starting it again (about half a minute)")
         # No waiting for the stored firmware here: the new controller waits
         # for it itself, and reclaims a camera its predecessor left behind.
         self._hybrid_stop(wait=False)
@@ -850,6 +866,7 @@ class Daemon:
         """Release the camera from the controller and wait for it to settle
         back on its flash firmware, which is where every other entry starts."""
         controller, self._hybrid = self._hybrid, None
+        self._hybrid_streamed_4k = False
         if controller is None:
             return
         controller.stop()
