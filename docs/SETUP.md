@@ -214,6 +214,14 @@ still cost the session twice in 60 pauses, and a call must not begin with a
 40-second wait. `DECOMPOSER_HYBRID_PAUSE=1` lets you try pausing all the
 same.
 
+4K capture has a cost of its own. Once the camera has streamed 4K (the
+"4K" and "1080p · 4K cap" sizes), its firmware cannot start another
+stream: it drops off the USB bus about a second into the next one,
+whatever its size. decomposer therefore starts the camera again before
+the next stream whenever the last one was 4K, for example when you change
+the resolution. That takes about half a minute. The other sizes change
+without it.
+
 ### Setting it up
 
 ```
