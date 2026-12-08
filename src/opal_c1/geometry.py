@@ -29,6 +29,23 @@ def position_from_cursor(
     )
 
 
+def position_from_surface_offset(
+    panel_now: tuple[int, int],
+    offset: tuple[float, float],
+) -> tuple[int, int]:
+    """Place a panel from a drag offset measured against the panel itself.
+
+    Without a compositor cursor, the only coordinates are relative to the
+    surface being dragged. Once the surface has followed the pointer the
+    offset reads zero again, so it is what the panel still owes the pointer:
+    added to where the panel is now, never to where the drag began.
+    """
+    return (
+        round(panel_now[0] + offset[0]),
+        round(panel_now[1] + offset[1]),
+    )
+
+
 def hypr_cursor_position() -> Optional[tuple[float, float]]:
     """Read Hyprland's global logical cursor position through bounded IPC.
 
