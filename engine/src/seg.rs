@@ -28,8 +28,19 @@ pub struct Mask {
     pub height: u32,
 }
 
+/// ONNX Runtime allows one environment per process, so every session in the
+/// model chain is built from the same one.
+fn environment() -> Result<ort::environment::Environment> {
+    static ENVIRONMENT: Mutex<Option<ort::environment::Environment>> = Mutex::new(None);
+    let mut slot = ENVIRONMENT.lock().unwrap();
+    if slot.is_none() {
+        *slot = Some(ort::init().build()?);
+    }
+    Ok(slot.clone().unwrap())
+}
+
 pub fn build_session(model_path: &str, device: &str) -> Result<ort::session::Session> {
-    let builder = ort::session::Session::builder()?;
+    let builder = ort::session::Session::builder(&environment()?)?;
     let mut builder = match device {
         "cuda" => match builder
             .clone()
@@ -156,4 +167,32 @@ pub fn downscale_nv12(nv12: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_session, input_shape};
+
+    const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../models/selfie_segmentation.onnx");
+
+    #[test]
+    fn bundled_model_loads_and_runs_on_cpu() {
+        // Built twice, as a chain of two models would: the second session
+        // must share the first one's environment.
+        let _first = build_session(MODEL, "cpu").unwrap();
+        let mut session = build_session(MODEL, "cpu").unwrap();
+        let (w, h, nchw) = input_shape(&session).unwrap();
+        let shape: Vec<i64> = if nchw {
+            vec![1, 3, h as i64, w as i64]
+        } else {
+            vec![1, h as i64, w as i64, 3]
+        };
+        let frame = vec![0f32; (w * h * 3) as usize];
+        let value = ort::value::Tensor::from_array((shape, frame)).unwrap();
+        let name = session.inputs()[0].name().to_string();
+        let outputs = session.run(ort::inputs![name.as_str() => value]).unwrap();
+        let (_, mask) = outputs.iter().next().unwrap();
+        let (_, data) = mask.try_extract_tensor::<f32>().unwrap();
+        assert!(data.len() >= (w * h) as usize);
+    }
 }
