@@ -86,6 +86,23 @@ def test_repeated_young_deaths_escalate_from_reuse_to_fresh_to_flash():
     ]
 
 
+def test_a_session_that_has_streamed_4k_is_never_reused():
+    """The firmware in RAM is lost about a second into the stream that
+    follows a 4K one, so the session is replaced before it is asked."""
+    assert model.hybrid_plan(0, after_4k=True) == "fresh"
+    assert model.hybrid_plan(1, after_4k=True) == "fresh"
+    # The camera's own firmware is still where repeated failure ends.
+    assert model.hybrid_plan(4, after_4k=True) == "flash"
+
+
+def test_the_camera_streams_4k_when_the_capture_size_is_4k():
+    assert model.captures_4k(3840, 2160)
+    assert model.captures_4k(1920, 1080, 3840, 2160)      # "1080p, 4K cap"
+    assert not model.captures_4k(1920, 1080)
+    assert not model.captures_4k(2560, 1440)
+
+
+
 def test_a_session_that_keeps_ending_is_given_up():
     assert not model.hybrid_losses_exceeded([], now=5000)
     assert not model.hybrid_losses_exceeded([100, 200], now=300)
