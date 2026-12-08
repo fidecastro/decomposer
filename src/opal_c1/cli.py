@@ -842,34 +842,10 @@ def _cmd_resolution(args: argparse.Namespace) -> int:
 
 
 def pipewire_cameras(objects) -> dict:
-    """From a pw-dump listing: each V4L2 path PipeWire offers as a camera
-    source, and whether PipeWire knows a picture format for it. A source
-    without formats is listed by PipeWire but hidden by browsers."""
-    cameras = {}
-    for obj in objects:
-        info = obj.get("info") or {}
-        props = info.get("props") or {}
-        if props.get("media.class") == "Video/Source" and props.get("api.v4l2.path"):
-            cameras[props["api.v4l2.path"]] = bool((info.get("params") or {}).get("EnumFormat"))
-    return cameras
+    """See adapters.pipewire.cameras."""
+    from opal_c1.adapters import pipewire
 
-
-def _pipewire_camera_paths() -> "dict | None":
-    """pipewire_cameras() for the running PipeWire, or None if it cannot
-    be asked."""
-    import json
-    import shutil as _shutil
-    import subprocess
-
-    if not _shutil.which("pw-dump"):
-        return None
-    try:
-        out = subprocess.run(["pw-dump"], capture_output=True, text=True,
-                             timeout=5, check=True).stdout
-        objects = json.loads(out)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return pipewire_cameras(objects)
+    return pipewire.cameras(objects)
 
 
 def _c1_microphone_source() -> Optional[str]:
@@ -985,8 +961,20 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
     # PipeWire only offers a loopback it saw as a camera when the device
     # appeared. A device missing here is invisible to those applications
     # however healthy it looks to V4L2.
-    sources = _pipewire_camera_paths()
-    if sources is None:
+    # Asked only while both cameras are streaming: PipeWire keeps the first
+    # answer a camera gives it, an idle loopback gives none, and pw-dump is
+    # itself a first look. Checking an idle camera would cause the fault.
+    from opal_c1.adapters import pipewire
+    from opal_c1.v4l2 import capture_formats_visible
+
+    present = [node for node in (loop, normal_loop) if node.exists()]
+    askable = all(capture_formats_visible(str(node)) for node in present)
+    sources = pipewire.camera_paths() if askable else None
+    if not askable:
+        optional("PipeWire cameras", "not checked: decomposer is not publishing",
+                 "start the daemon and run doctor again; it also repairs this "
+                 "itself whenever the camera starts")
+    elif sources is None:
         optional("PipeWire cameras", "PipeWire not running or pw-dump missing",
                  "nothing to check: applications open the V4L2 devices directly")
     else:
@@ -1000,7 +988,8 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
                 # the camera is listed with none and browsers leave it out.
                 if str(node) in sources:
                     check(sources[str(node)], "PipeWire knows the camera's format", str(node),
-                          "PipeWire read the device before it was ready: "
+                          "PipeWire looked at the camera while it was idle. The "
+                          "daemon repairs this when the camera starts; by hand: "
                           "systemctl --user restart wireplumber, then reload the "
                           "page in the browser")
 
