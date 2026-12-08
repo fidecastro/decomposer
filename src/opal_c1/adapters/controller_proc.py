@@ -87,6 +87,39 @@ def hybrid_config(env: Mapping[str, str] = os.environ) -> Optional[HybridConfig]
     )
 
 
+HYBRID_FILES = ("firmware.mvcmd", "camTuning.bin", "detection.blob")
+
+
+@dataclass(frozen=True)
+class HybridReadiness:
+    """How far along the setup of hybrid Call mode is, step by step."""
+
+    binary: Optional[str]         # opalctl, where found
+    missing: Tuple[str, ...]      # the camera's files not yet in data_dir()
+    asked_for: bool               # DECOMPOSER_HYBRID set in this environment
+
+    @property
+    def installed(self) -> bool:
+        return self.binary is not None and not self.missing
+
+
+def hybrid_readiness(env: Mapping[str, str] = os.environ) -> HybridReadiness:
+    """The same checks as hybrid_config(), reported one by one, for doctor.
+
+    `asked_for` describes the environment it is given. The daemon's own
+    environment decides; a shell usually does not carry the service's
+    setting, so ask the daemon's status as well.
+    """
+    binary = env.get("DECOMPOSER_OPALCTL") or shutil.which("opalctl")
+    if not binary:
+        candidate = Path(env.get("HOME", "~")).expanduser() / ".local/bin/opalctl"
+        binary = str(candidate) if candidate.is_file() else None
+    data = data_dir(env)
+    missing = tuple(name for name in HYBRID_FILES if not (data / name).is_file())
+    asked = env.get("DECOMPOSER_HYBRID", "0").strip().lower() in ("1", "yes", "on", "true")
+    return HybridReadiness(binary=binary, missing=missing, asked_for=asked)
+
+
 class HybridController:
     """One `opalctl serve` process and its command socket."""
 

@@ -2,10 +2,16 @@
 
 The complete feature list. The README stays short; this page does not.
 
-## Two modes, one honest tradeoff
+## Two modes, one honest tradeoff, and the way around it
 
 The C1 runs one of two firmwares, never both. decomposer makes the split
 explicit instead of hiding it:
+
+| | Microphone | Manual focus, white balance, tap-to-focus, effects | Frame rates above 30, 12 MP |
+|---|---|---|---|
+| **Call mode** | yes | no | no |
+| **Call mode with opal-controller** (recommended for calls) | yes | **yes** | no |
+| **Studio mode** | no | yes | yes |
 
 - **Call mode** — the camera's own firmware. UVC video **and the
   microphone**. Auto focus and white balance only; color controls
@@ -20,8 +26,11 @@ With [opal-controller](https://github.com/fidecastro/opal-controller)
 installed and `DECOMPOSER_HYBRID=1` set, Call mode gains **Studio's controls** while keeping the
 microphone: manual focus and white balance, tap-to-focus, effects and
 scenes. The camera's own firmware is booted into RAM, where it also serves a
-control channel. The camera then stays on while Call mode runs; see
-docs/SETUP.md for why.
+control channel. This is the only way to have the camera's whole feature set
+at once, and the setup we recommend for calls. It takes a one-time setup
+(the firmware has to be copied from your own camera), and the camera then
+stays on while Call mode runs; [SETUP.md](SETUP.md#recommended-call-mode-through-opal-controller)
+has the steps and the reasons.
 
 Switching takes one firmware reboot (~15 s) and always asks first. The
 panel shows only the controls the current mode can actually drive, keeps

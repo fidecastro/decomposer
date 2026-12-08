@@ -48,15 +48,33 @@ Everything is listed in **[docs/FEATURES.md](docs/FEATURES.md)** — the
 two capture modes, the looks, background blur and bokeh, your own ONNX
 models over the feed, and the rest.
 
-### Optional: opal-controller
+### The camera at its best: Call mode with opal-controller
 
-Call mode keeps the microphone but leaves focus and white balance to the
-camera. With [opal-controller](https://github.com/fidecastro/opal-controller)
-installed and switched on, decomposer runs Call mode through it and the Call
-page gains Studio's controls: manual focus and white balance, tap-to-focus,
-effects. It also focuses the lens itself and then holds it still. The price
-is that the camera stays on while Call mode runs. It is off by default and
-decomposer works without it; see [docs/SETUP.md](docs/SETUP.md).
+Out of the box, the camera makes you choose. Call mode has the microphone
+but leaves focus and white balance to the camera. Studio mode has every
+control and no microphone. That is how the firmware stored on the camera
+works, and decomposer alone cannot change it.
+
+[opal-controller](https://github.com/fidecastro/opal-controller) can. It
+starts the camera's own, unmodified firmware from RAM, where the firmware
+also answers commands. With it, Call mode keeps the microphone **and** gets
+manual focus and white balance, tap-to-focus, exposure regions and effects.
+The controller also focuses the lens itself and then holds it still, which
+on our test scene was sharper than the camera's own autofocus.
+
+**If you use the camera for calls, this is the setup we recommend.** What
+it asks of you:
+
+- About half an hour, once: build the controller and copy the firmware out
+  of your own camera. Nobody can hand you that file, and nothing is written
+  to the camera to get it. The controller's guide,
+  [Getting your camera's firmware](https://github.com/fidecastro/opal-controller/blob/main/docs/GETTING-THE-FIRMWARE.md), covers
+  all of it.
+- The camera stays on, light included, while Call mode runs.
+
+decomposer works without it, and it is off until you switch it on:
+[docs/SETUP.md](docs/SETUP.md#recommended-call-mode-through-opal-controller)
+has the steps, and `decomposer doctor` tells you which are done.
 
 ## Get it running
 
