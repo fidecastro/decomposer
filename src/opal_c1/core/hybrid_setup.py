@@ -12,7 +12,7 @@ from typing import List, Optional, Tuple
 
 CONTROLLER_URL = "https://github.com/fidecastro/opal-controller.git"
 # The controller release this version of decomposer was tested with.
-CONTROLLER_REF = "v1.0.0"
+CONTROLLER_REF = "v1.1.0"
 
 HYBRID_FILES = ("firmware.mvcmd", "camTuning.bin", "detection.blob")
 FLASH_DUMP = "opal-c1-flash.bin"
@@ -25,6 +25,7 @@ MICROPHONE_RULES = (
 @dataclass(frozen=True)
 class SetupFacts:
     opalctl: Optional[str] = None          # the controller, where found
+    opalctl_version: Optional[str] = None  # what `opalctl version` says; None before 1.1.0
     source: Optional[str] = None           # a controller checkout, if there is one
     missing_tools: Tuple[str, ...] = ()    # what the build needs and lacks
     uv: bool = True                        # runs the flash copy
@@ -45,16 +46,38 @@ class SetupStep:
     blocked: str = ""   # why it cannot be done yet, and what would allow it
 
 
+def release_number(text: Optional[str]) -> Optional[Tuple[int, ...]]:
+    """'v1.1.0' or '1.1.0' -> (1, 1, 0). None for a branch name, or nothing."""
+    text = (text or "").strip()
+    parts = (text[1:] if text.startswith("v") else text).split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def outdated(facts: SetupFacts, ref: str = CONTROLLER_REF) -> bool:
+    """Whether the installed controller is older than the release wanted.
+    Controllers before 1.1.0 cannot say what they are and count as older."""
+    wanted = release_number(ref)
+    if facts.opalctl is None or wanted is None:
+        return False
+    return (release_number(facts.opalctl_version) or (0, 0, 0)) < wanted
+
+
 def plan(facts: SetupFacts, ref: str = CONTROLLER_REF) -> List[SetupStep]:
     steps = []
 
     blocked = ""
     if facts.missing_tools:
         blocked = "the build needs: " + ", ".join(facts.missing_tools)
+    old = outdated(facts, ref)
     steps.append(SetupStep(
-        "controller", "opal-controller", facts.opalctl is not None,
-        what=("build it from " + facts.source if facts.source
-              else f"fetch opal-controller {ref} and build it")
+        "controller", "opal-controller", facts.opalctl is not None and not old,
+        what=((f"update it to {ref} (installed: "
+               f"{facts.opalctl_version or 'a release before 1.1.0'}): fetch that release and build it"
+               if old else
+               "build it from " + facts.source if facts.source
+               else f"fetch opal-controller {ref} and build it"))
              + " (it compiles Luxonis's host library: 77 seconds on the "
                "laptop it was developed on) and install opalctl in "
                "~/.local/bin",

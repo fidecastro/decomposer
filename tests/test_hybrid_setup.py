@@ -17,11 +17,14 @@ from opal_c1.core.hybrid_setup import (
     SetupFacts,
     fit_to_copy,
     next_step,
+    outdated,
     parse_status,
     plan,
+    release_number,
 )
 
-DONE = SetupFacts(opalctl="/usr/bin/opalctl")
+CURRENT = CONTROLLER_REF.lstrip("v")
+DONE = SetupFacts(opalctl="/usr/bin/opalctl", opalctl_version=CURRENT)
 
 
 def _keys(steps):
@@ -45,6 +48,28 @@ def test_a_bare_machine_starts_with_the_controller():
     assert CONTROLLER_REF in first.what
 
 
+def test_an_older_controller_is_updated_first():
+    old = SetupFacts(opalctl="/x/opalctl")                 # cannot say what it is: before 1.1.0
+    step = next_step(plan(old, "v1.1.0"))
+    assert step.key == "controller" and "update it to v1.1.0" in step.what
+    assert "a release before 1.1.0" in step.what
+    behind = SetupFacts(opalctl="/x/opalctl", opalctl_version="1.1.0")
+    assert next_step(plan(behind, "v1.2.0")).key == "controller"
+    assert "installed: 1.1.0" in next_step(plan(behind, "v1.2.0")).what
+    # The release wanted or a newer one is left alone, and so is any controller
+    # when the reference is not a release (a branch named with --ref).
+    assert next_step(plan(behind, "v1.1.0")) is None
+    assert next_step(plan(SetupFacts(opalctl="/x", opalctl_version="2.0.0"), "v1.1.0")) is None
+    assert next_step(plan(old, "main")) is None
+    assert not outdated(SetupFacts(), "v1.1.0")            # nothing installed is not "older"
+
+
+def test_release_numbers():
+    assert release_number("v1.1.0") == (1, 1, 0) == release_number("1.1.0")
+    assert release_number("v1.10.0") > release_number("v1.9.3")
+    assert release_number("main") is None and release_number(None) is None
+
+
 def test_missing_build_tools_stop_it_and_are_named():
     facts = SetupFacts(missing_tools=("ninja", "zlib (development files)"))
     step = next_step(plan(facts))
@@ -53,7 +78,7 @@ def test_missing_build_tools_stop_it_and_are_named():
 
 
 def test_a_copy_made_earlier_is_used_without_the_camera():
-    facts = SetupFacts(opalctl="/x/opalctl", files_missing=("detection.blob",),
+    facts = SetupFacts(opalctl="/x/opalctl", opalctl_version=CURRENT, files_missing=("detection.blob",),
                        dump="/data/opal-c1-flash.bin", camera_access=False, uv=False)
     step = next_step(plan(facts))
     assert step.key == "firmware" and not step.blocked
@@ -61,7 +86,7 @@ def test_a_copy_made_earlier_is_used_without_the_camera():
 
 
 def test_copying_from_the_camera_needs_access_and_uv():
-    base = dict(opalctl="/x/opalctl", files_missing=HYBRID_FILES)
+    base = dict(opalctl="/x/opalctl", opalctl_version=CURRENT, files_missing=HYBRID_FILES)
     no_access = next_step(plan(SetupFacts(camera_access=False, **base)))
     assert "udev" in no_access.blocked
     no_uv = next_step(plan(SetupFacts(uv=False, **base)))
@@ -71,12 +96,12 @@ def test_copying_from_the_camera_needs_access_and_uv():
 
 
 def test_switched_off_is_reported_last_and_not_changed():
-    step = next_step(plan(SetupFacts(opalctl="/x/opalctl", switched_off=True)))
+    step = next_step(plan(SetupFacts(opalctl="/x/opalctl", opalctl_version=CURRENT, switched_off=True)))
     assert step.key == "on" and "DECOMPOSER_HYBRID=0" in step.blocked
 
 
 def test_rules_that_cannot_be_found_are_said_so():
-    facts = SetupFacts(opalctl="/x", rules_missing=MICROPHONE_RULES[1:], rules_available=False)
+    facts = SetupFacts(opalctl="/x", opalctl_version=CURRENT, rules_missing=MICROPHONE_RULES[1:], rules_available=False)
     step = next_step(plan(facts))
     assert step.key == "microphone" and "packaging/" in step.blocked
 
@@ -155,9 +180,10 @@ def test_facts_of_a_finished_setup(tmp_path):
     def which(tool, path=None):
         return None if tool == "opalctl" else f"/usr/bin/{tool}"
 
-    facts = setup.gather(_env(tmp_path), source=checkout, which=which, run=Runs(),
-                         udev_places=(udev,))
+    facts = setup.gather(_env(tmp_path), source=checkout, which=which,
+                         run=Runs(stdout=f"opalctl {CURRENT}\n"), udev_places=(udev,))
     assert facts.opalctl == str(binary)          # found in ~/.local/bin
+    assert facts.opalctl_version == CURRENT
     assert facts.source == str(checkout)
     assert facts.missing_tools == () and facts.uv and facts.camera_access
     assert facts.files_missing == () and facts.rules_missing == ()
@@ -206,6 +232,28 @@ def test_fetch_takes_one_release(tmp_path):
     assert command[:2] == ["git", "clone"] and "--depth" in command
     assert command[command.index("--branch") + 1] == "v9"
     assert (tmp_path / "a").is_dir()
+
+
+def test_an_existing_checkout_is_moved_to_the_release_wanted(tmp_path):
+    runs = Runs()
+    setup.update(tmp_path, "v9", run=runs)
+    fetch, switch = [c for c, _ in runs.calls]
+    assert fetch == ["git", "-C", str(tmp_path), "fetch", "--depth", "1", "origin", "v9"]
+    assert switch[:4] == ["git", "-C", str(tmp_path), "checkout"] and switch[-1] == "FETCH_HEAD"
+    with pytest.raises(setup.SetupFailed, match="fetching opal-controller v9"):
+        setup.update(tmp_path, "v9", run=Runs(fail_on="fetch"))
+
+
+def test_the_installed_controller_is_asked_what_it_is():
+    assert setup.opalctl_version("/x/opalctl", Runs(stdout="opalctl 1.1.0\n")) == "1.1.0"
+    # A release before 1.1.0 prints its usage and fails.
+    assert setup.opalctl_version("/x/opalctl", Runs(fail_on="version", stdout="usage: opalctl status | reset\n")) is None
+    assert setup.opalctl_version("/x/opalctl", Runs(stdout="usage: opalctl status\n")) is None
+    assert setup.opalctl_version(None, Runs()) is None
+
+    def gone(command, **kwargs):
+        raise FileNotFoundError(command[0])
+    assert setup.opalctl_version("/x/opalctl", gone) is None
 
 
 def test_install_replaces_opalctl_in_one_move(tmp_path):
