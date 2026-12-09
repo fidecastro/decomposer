@@ -8,6 +8,7 @@ camera: the one step that talks to it copies its flash to a file.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -64,6 +65,20 @@ def find_opalctl(env: Mapping[str, str] = os.environ,
     return str(candidate) if candidate.is_file() else None
 
 
+def opalctl_version(binary: Optional[str], run: Run = subprocess.run) -> Optional[str]:
+    """What the installed controller calls itself, as "1.1.0". None for a
+    release before 1.1.0: those have no such command and print their usage,
+    without touching the camera."""
+    if not binary:
+        return None
+    try:
+        said = run([binary, "version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"^opalctl (\d+\.\d+\.\d+)\s*$", said.stdout or "", re.MULTILINE)
+    return match.group(1) if said.returncode == 0 and match else None
+
+
 def _rule_places(env: Mapping[str, str]) -> Tuple[Path, ...]:
     return (
         rules_dir(env),
@@ -91,8 +106,10 @@ def gather(
     checkout = source or source_dir(env)
     data = data_dir(env)
     dump = data / FLASH_DUMP
+    binary = find_opalctl(env, which)
     return SetupFacts(
-        opalctl=find_opalctl(env, which),
+        opalctl=binary,
+        opalctl_version=opalctl_version(binary, run),
         source=str(checkout) if is_controller_source(checkout) else None,
         missing_tools=tuple(missing),
         uv=bool(which("uv", path=path)),
@@ -137,6 +154,15 @@ def fetch(dest: Path, ref: str, run: Run = subprocess.run) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     _checked(run, ["git", "clone", "--depth", "1", "--branch", ref, CONTROLLER_URL, str(dest)],
              f"fetching opal-controller {ref}")
+
+
+def update(dest: Path, ref: str, run: Run = subprocess.run) -> None:
+    """Move setup's own checkout to another release. What is already built
+    there, the host library above all, is kept."""
+    _checked(run, ["git", "-C", str(dest), "fetch", "--depth", "1", "origin", ref],
+             f"fetching opal-controller {ref}")
+    _checked(run, ["git", "-C", str(dest), "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+             f"switching to opal-controller {ref}")
 
 
 def build(source: Path, jobs: int, run: Run = subprocess.run,

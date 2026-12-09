@@ -207,27 +207,38 @@ camera's microphone and its full set of controls work together.
 
 It has one limit: in this mode decomposer does not pause the camera.
 **It stays on, light included, for as long as Call mode runs.**
-Kept on, it ran three one-hour soaks and a real call without a fault. The
-controller itself now stops and restarts the stream as reliably as the
-stored firmware (0 of 300 restarts failed), but pausing through decomposer
-still cost the session twice in 60 pauses, and a call must not begin with a
-40-second wait. `DECOMPOSER_HYBRID_PAUSE=1` lets you try pausing all the
+Kept on, it ran three one-hour soaks and a real call without a fault.
+Pausing through decomposer cost the session twice in 60 pauses, and a call
+must not begin with a 40-second wait. A pause also closes the video stream
+without the notice described next, which is now known to cost a session
+sooner or later. `DECOMPOSER_HYBRID_PAUSE=1` lets you try pausing all the
 same.
 
 Changing the resolution restarts the video stream, not the camera. The
 firmware in RAM has a weakness there: what a closed stream leaves in its
-video sender can stop the next stream from starting, and after a 4K stream
-(the "4K" and "1080p · 4K cap" sizes) it always does: the camera drops off
-the USB bus about a second into the next stream. decomposer therefore
-tells opal-controller before it closes a stream, half a second ahead, so
-that the sender is empty by then, and again once the next stream is open.
-Measured this way: 22 stream starts in one session, six of them straight
-after a 4K stream, without a fault.
+video sender stops a later stream from starting. After a 4K stream (the
+"4K" and "1080p · 4K cap" sizes) it is the very next one, every time: the
+camera drops off the USB bus about a second in. At the smaller sizes it is
+a stream some closes later; in tests that opened and closed the video
+without precautions, between the third and the eighteenth. decomposer
+therefore tells opal-controller before it closes a stream, half a second
+ahead, so that the sender is empty by then, and again once the next stream
+is open. Closed that way, 88 streams were followed by 83 clean starts,
+among them 22 stream starts in one session through decomposer, six of
+them straight after a 4K stream. The tests and what is still unexplained
+are in opal-controller's
+[short account](https://github.com/fidecastro/opal-controller/blob/main/docs/knowledge-base/13-starting-and-stopping.md).
 
-This needs opal-controller v1.1.0 or later. With an older one decomposer
+This needs opal-controller v1.1.0 or later. `decomposer doctor` says
+which release is installed, and `decomposer setup-hybrid` updates an older
+one: it fetches the release and builds it again, without touching the
+camera. With an older one decomposer
 starts the camera again after every 4K stream instead, which takes about
 half a minute; it does the same if a 4K stream ended without notice, for
-example because the engine crashed.
+example because the engine crashed. If a stream at a smaller size ended
+without notice, nothing is done at once. Should a later start then fail,
+the controller's session ends in most cases and decomposer starts the
+camera again; if the picture stays black instead, restart decomposer.
 
 ### Setting it up
 
