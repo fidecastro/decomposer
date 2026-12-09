@@ -1026,6 +1026,18 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
         check(True, "opal-controller",
               "in use: Call mode runs the camera's firmware from RAM" if in_use
               else "installed; Call mode will use it")
+        if ready.binary:
+            from opal_c1.adapters.hybrid_setup import opalctl_version
+            from opal_c1.core.hybrid_setup import CONTROLLER_REF, SetupFacts, outdated
+            release = opalctl_version(ready.binary)
+            if outdated(SetupFacts(opalctl=ready.binary, opalctl_version=release)):
+                optional("  release", f"{release or 'older than 1.1.0'}; this decomposer was "
+                         f"tested with {CONTROLLER_REF}",
+                         "`decomposer setup-hybrid` updates it. Until then decomposer "
+                         "cannot tell the camera before it closes a stream, and "
+                         "starts it again after every 4K stream")
+            else:
+                check(True, "  release", release or "")
         label = _c1_microphone_label()
         if "Opal" in label:
             check(True, "microphone name", label)
@@ -1263,6 +1275,11 @@ def _cmd_setup_hybrid(args: argparse.Namespace) -> int:
                 checkout = source or setup.source_dir()
                 if not setup.is_controller_source(checkout):
                     setup.fetch(checkout, args.ref)
+                elif source is None:
+                    # Our own checkout, from an earlier setup: it may be of
+                    # an older release. One named with --source is built as
+                    # it stands.
+                    setup.update(checkout, args.ref)
                 binary = setup.build(checkout, args.jobs)
                 print(f"  installed {setup.install(binary)}")
             elif step.key == "firmware":
